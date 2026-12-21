@@ -16,7 +16,7 @@ import {archiveState,deleteAlbumFolder,fileNameFor,movedAlbumItem,serveAlbumOrig
 const MiB=1048576;
 export const maxSimple=90*MiB;
 export const maxLarge=2*1024*MiB;
-const minPart=16*MiB,day=86400000,pageSize=60,maxThumb=600*1024,maxDisplay=6*MiB,maxMembers=500;
+const minPart=16*MiB,day=86400000,trashDays=30,pageSize=60,maxThumb=600*1024,maxDisplay=6*MiB,maxMembers=500;
 const rank={viewer:1,contributor:2,manager:3,owner:4};
 const roles=['viewer','contributor','manager'];
 export const albumTypes=['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/quicktime','video/webm'];
@@ -31,12 +31,13 @@ function requireRole(access,role,message){
   return access;
 }
 
-async function albumAccess(db,identity,id){
+// A trashed album answers 404 to everyone; only its Trash routes (`trash`) reach it, for its owner or an administrator.
+async function albumAccess(db,identity,id,{trash=false}={}){
   if(!identity.email)throw new RequestError('Sign in to open shared albums.',401);
   if(!uuid.test(id??''))missing();
   const album=await db.prepare(`SELECT a.*,m.role AS member_role FROM shared_albums a
     LEFT JOIN shared_album_members m ON m.album_id=a.id AND m.user_id=? WHERE a.id=?`).bind(identity.userId,id).first();
-  if(!album)missing();
+  if(!album||Boolean(album.trashed_at)!==trash)missing();
   const role=identity.admin||album.owner_id===identity.userId?'owner':album.member_role??
     (album.audience==='community'&&identity.communityApproved?'viewer':null);
   if(!role)missing();
@@ -71,16 +72,45 @@ async function listAlbums(db,identity){
     LEFT JOIN shared_album_items c ON c.id=coalesce(
       (SELECT id FROM shared_album_items WHERE id=a.cover_item_id AND album_id=a.id),
       (SELECT id FROM shared_album_items i WHERE i.album_id=a.id AND (i.thumb_key IS NOT NULL OR i.mime LIKE 'image/%') ORDER BY created_at DESC,id DESC LIMIT 1))
-    WHERE ?=1 OR a.owner_id=? OR m.user_id IS NOT NULL OR (a.audience='community' AND ?=1)
+    WHERE a.trashed_at IS NULL AND (?=1 OR a.owner_id=? OR m.user_id IS NOT NULL OR (a.audience='community' AND ?=1))
     ORDER BY coalesce((SELECT max(created_at) FROM shared_album_items i WHERE i.album_id=a.id),a.created_at) DESC,a.id LIMIT 300`)
     .bind(user,Number(Boolean(identity.admin)),user,Number(Boolean(identity.communityApproved))).all();
-  return json({canCreate:isStaff(identity),albums:results.map(row=>{
+  const trash=await db.prepare('SELECT count(*) AS n FROM shared_albums WHERE trashed_at IS NOT NULL AND (?=1 OR owner_id=?)')
+    .bind(Number(Boolean(identity.admin)),user).first().then(row=>row?.n);
+  return json({canCreate:isStaff(identity),trash:trash??0,albums:results.map(row=>{
     const role=identity.admin||row.owner_id===user?'owner':row.member_role??'viewer';
     return {id:row.id,title:row.title,description:row.description,audience:row.audience,ownerName:row.owner_name||'',
       items:row.items,lastAdded:row.last_added,createdAt:row.created_at,role,canUpload:rank[role]>=rank.contributor,
       member:Boolean(row.member_role)||row.owner_id===user,
       cover:row.cover_id?{id:row.cover_id,mime:row.cover_mime,thumb:Boolean(row.cover_thumb)}:null};
   })});
+}
+
+// Albums in Trash that this person may restore: their own, or every one for an administrator.
+async function listTrash(db,identity){
+  if(!identity.email)throw new RequestError('Sign in to open shared albums.',401);
+  const {results}=await db.prepare(`SELECT a.id,a.title,a.trashed_at,coalesce(p.name,'') AS owner_name,coalesce(t.name,'') AS trashed_by,
+      (SELECT count(*) FROM shared_album_items i WHERE i.album_id=a.id) AS items
+    FROM shared_albums a LEFT JOIN profiles p ON p.user_id=a.owner_id LEFT JOIN profiles t ON t.user_id=a.trashed_by
+    WHERE a.trashed_at IS NOT NULL AND (?=1 OR a.owner_id=?) ORDER BY a.trashed_at DESC,a.id LIMIT 300`)
+    .bind(Number(Boolean(identity.admin)),identity.userId).all();
+  return json({days:trashDays,albums:results.map(row=>({id:row.id,title:row.title,items:row.items,ownerName:row.owner_name,
+    trashedBy:row.trashed_by,trashedAt:row.trashed_at,deletesAt:row.trashed_at+trashDays*day}))});
+}
+
+// Deletes an album for good: its items' R2 objects are queued by the item delete trigger, and an archive folder goes from Drive.
+async function deleteForever(env,ctx,album){
+  await env.DB.prepare('DELETE FROM shared_albums WHERE id=?').bind(album.id).run();
+  const work=[drainMediaDeletions(env)];
+  if(album.archive_folder)work.push(deleteAlbumFolder(env,album.archive_folder).catch(()=>{}));
+  if(ctx?.waitUntil)for(const task of work)ctx.waitUntil(task);else await Promise.all(work);
+}
+
+// Albums whose 30 days in Trash have passed, a few at a time.
+export async function pruneAlbumTrash(env,now=Date.now()){
+  const {results}=await env.DB.prepare('SELECT id,archive_folder FROM shared_albums WHERE trashed_at<=? ORDER BY trashed_at LIMIT 10')
+    .bind(now-trashDays*day).all();
+  for(const album of results)await deleteForever(env,null,album);
 }
 
 async function people(db,id,includeViewers){
@@ -241,7 +271,7 @@ async function accessRoute(request,env,ctx,identity,id){
     if(method==='PUT'&&rank[open.role]>=rank.manager)return declineRequest(request,db,identity,open);
     throw new RequestError('You can already open this album.',409);
   }
-  const album=await db.prepare('SELECT id,title,owner_id FROM shared_albums WHERE id=?').bind(id).first();
+  const album=await db.prepare('SELECT id,title,owner_id FROM shared_albums WHERE id=? AND trashed_at IS NULL').bind(id).first();
   if(!album)missing();
   const mine=await db.prepare('SELECT created_at,declined_at FROM shared_album_access_requests WHERE album_id=? AND user_id=?').bind(id,identity.userId).first();
   const state=()=>mine?(mine.declined_at?'declined':'pending'):'none';
@@ -729,21 +759,33 @@ export async function sharedAlbums(request,env,ctx,identity){
   const [, , ,id,section,sub,action]=new URL(request.url).pathname.split('/');
   const db=env.DB,method=request.method;
   if(!id){
-    if(method==='GET')return listAlbums(db,identity);
+    if(method==='GET')return new URL(request.url).searchParams.get('trash')==='1'?listTrash(db,identity):listAlbums(db,identity);
     if(method==='POST')return createAlbum(request,db,identity);
     throw new RequestError('Invalid method.',405);
   }
   if(section==='access'&&!sub)return accessRoute(request,env,ctx,identity,id);
+  // Trash: restore, or delete forever.
+  if(section==='restore'||(!section&&method==='DELETE'&&new URL(request.url).searchParams.get('forever')==='1')){
+    const trashed=await albumAccess(db,identity,id,{trash:true});
+    requireRole(trashed,'owner','Only the album owner or an administrator can restore or delete the album.');
+    if(section==='restore'){
+      if(method!=='POST')throw new RequestError('Invalid method.',405);
+      await db.prepare('UPDATE shared_albums SET trashed_at=NULL,trashed_by=NULL,revision=revision+1 WHERE id=? AND trashed_at IS NOT NULL').bind(id).run();
+      return json({ok:true});
+    }
+    await deleteForever(env,ctx,trashed.album);
+    return json({ok:true});
+  }
   const access=await albumAccess(db,identity,id);
   if(!section){
     if(method==='GET')return albumDetail(request,env,identity,access);
     if(method==='PUT')return updateAlbum(request,db,identity,access);
     if(method==='DELETE'){
       requireRole(access,'owner','Only the album owner or an administrator can delete the album.');
-      await db.prepare('DELETE FROM shared_albums WHERE id=?').bind(id).run();
-      ctx?.waitUntil?.(drainMediaDeletions(env));
-      if(access.album.archive_folder)ctx?.waitUntil?.(deleteAlbumFolder(env,access.album.archive_folder).catch(()=>{}));
-      return json({ok:true});
+      // The album waits in Trash for 30 days, hidden from everyone, before pruneAlbumTrash deletes it.
+      const now=Date.now();
+      await db.prepare('UPDATE shared_albums SET trashed_at=?,trashed_by=?,revision=revision+1 WHERE id=? AND trashed_at IS NULL').bind(now,identity.userId,id).run();
+      return json({ok:true,deletesAt:now+trashDays*day});
     }
     throw new RequestError('Invalid method.',405);
   }

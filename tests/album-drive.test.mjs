@@ -112,8 +112,11 @@ test('archiving an album moves its originals to a Drive folder and they still op
   await moveAlbumsToDrive(env);
   assert.ok(objects.has('album-'+four.id));
   assert.equal((await call('member','/'+id+'/items/'+one.id)).status,200);
-  // Deleting the album deletes its Drive folder.
+  // Deleting the album moves it to Trash, which pauses nothing in Drive; deleting it forever deletes its Drive folder.
   await expect(call('staff','/'+id,'DELETE'));
+  await settle();
+  assert.ok(!drive.state.deleted.includes(folder.id));
+  await expect(call('staff','/'+id+'?forever=1','DELETE'));
   await settle();
   assert.ok(drive.state.deleted.includes(folder.id));
   await moveAlbumsToDrive(env);

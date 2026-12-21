@@ -1450,6 +1450,13 @@
       "when": 1796120001500,
       "tag": "0208_album_access_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 207,
+      "version": "6",
+      "when": 1796120001600,
+      "tag": "0209_album_trash",
+      "breakpoints": true
     }
   ]
 }

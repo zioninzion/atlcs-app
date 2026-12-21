@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import worker from '../worker/index.js';
 import {libraryFixture,expect} from './helpers/library-fixture.mjs';
-import {pruneAlbumUploads} from '../worker/shared-albums.js';
+import {pruneAlbumTrash,pruneAlbumUploads} from '../worker/shared-albums.js';
 import {drainMediaDeletions} from '../worker/media-cleanup.js';
 
 const MiB=1048576;
@@ -136,10 +136,32 @@ test('community albums, managers, revisions and album deletion', async()=>{
   db.prepare('UPDATE shared_album_uploads SET expires=1 WHERE id=?').run(stale.id);
   await pruneAlbumUploads(env);
   assert.equal(db.prepare('SELECT count(*) n FROM shared_album_uploads').get().n,0);
-  // Only the owner or an administrator deletes the album; its items go with it.
+  // Only the owner or an administrator deletes the album. It waits in Trash, hidden from everyone, for 30 days.
   assert.equal((await call('otherStaff','/'+id,'DELETE')).status,403);
   await expect(call('admin','/'+id,'DELETE'));
   await settle();
+  assert.equal(db.prepare('SELECT count(*) n FROM shared_album_items WHERE album_id=?').get(id).n>0,true);
+  assert.equal((await call('member','/'+id)).status,404);
+  assert.equal((await call('staff','/'+id)).status,404);
+  assert.deepEqual((await expect(call('member'))).albums.map(a=>a.id).includes(id),false);
+  assert.equal((await expect(call('staff'))).trash,1);
+  assert.equal((await expect(call('otherStaff'))).trash,0);
+  assert.deepEqual((await expect(call('otherStaff','?trash=1'))).albums,[]);
+  const trash=(await expect(call('staff','?trash=1'))).albums;
+  assert.equal(trash[0].id,id);assert.equal(trash[0].deletesAt-trash[0].trashedAt,30*86400000);
+  // Uploads and access requests answer as if the album were gone.
+  assert.equal((await call('member','/'+id+'/items?name=x.jpg&type=image/jpeg','POST',jpeg(),{'content-type':'image/jpeg'})).status,404);
+  assert.equal((await call('outsider','/'+id+'/access')).status,404);
+  // The owner restores it; only the owner or an administrator may.
+  assert.equal((await call('otherStaff','/'+id+'/restore','POST')).status,403);
+  await expect(call('staff','/'+id+'/restore','POST'));
+  await expect(call('member','/'+id));
+  // Deleted again, it is removed for good once 30 days have passed.
+  await expect(call('staff','/'+id,'DELETE'));
+  await pruneAlbumTrash(env);
+  assert.equal(db.prepare('SELECT count(*) n FROM shared_albums WHERE id=?').get(id).n,1);
+  db.prepare('UPDATE shared_albums SET trashed_at=? WHERE id=?').run(Date.now()-30*86400000-1,id);
+  await pruneAlbumTrash(env);
   assert.equal(db.prepare('SELECT count(*) n FROM shared_album_items').get().n,0);
   await drainMediaDeletions(env);
   assert.equal(objects.has('album-'+item.id),false);
@@ -363,4 +385,17 @@ test('people opening an album link without access ask to be let in, and managers
   assert.equal((await expect(call('outsider','/'+id+'/access'))).status,'member');
   assert.equal((await expect(call('outsider','/'+id))).album.canUpload,true);
   assert.equal(db.prepare('SELECT count(*) n FROM shared_album_access_requests').get().n,0);
+});
+
+test('albums in Trash can be deleted forever by their owner', async()=>{
+  const {call,db}=albums();
+  const {id}=await expect(call('staff','','POST',{title:'Gone'}),201);
+  await expect(call('staff','/'+id+'/items?name=a.jpg&type=image/jpeg','POST',jpeg(),{'content-type':'image/jpeg'}),201);
+  // Delete forever only reaches albums already in Trash.
+  assert.equal((await call('staff','/'+id+'?forever=1','DELETE')).status,404);
+  await expect(call('staff','/'+id,'DELETE'));
+  assert.equal((await call('otherStaff','/'+id+'?forever=1','DELETE')).status,404);
+  await expect(call('staff','/'+id+'?forever=1','DELETE'));
+  assert.equal(db.prepare('SELECT count(*) n FROM shared_albums').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM shared_album_items').get().n,0);
 });

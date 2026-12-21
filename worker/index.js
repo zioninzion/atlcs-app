@@ -198,6 +198,7 @@ export default {
     tasks.push(['Library trash retention',async()=>{await (await import('./library-organize.js')).purgeTrash(env,now);}]);
     tasks.push(['Library upload cleanup',async()=>{await (await import('./library-uploads.js')).pruneLibraryUploads(env,now);}]);
     tasks.push(['Shared album upload cleanup',async()=>{await (await import('./shared-albums.js')).pruneAlbumUploads(env,now);}]);
+    tasks.push(['Shared album trash retention',async()=>{await (await import('./shared-albums.js')).pruneAlbumTrash(env,now);}]);
     tasks.push(['timesheet reminders',()=>runTimesheetReminders(env,now)]);
     tasks.push(['personal reminders',()=>runPersonalReminders(env,now)]);
     if(hourBoundary)tasks.push(['transient account state',()=>env.DB.batch([

@@ -60,6 +60,7 @@ export function renderAlbums(view,part=''){
     view.innerHTML=heading('Shared albums')+empty('Sign in to see the albums shared with you.',linkButton('Open Profile','#profile','primary','profile'));
     return;
   }
+  if(id==='trash')return trashList(view);
   return id?albumPage(view,id,item):albumList(view);
 }
 
@@ -80,9 +81,11 @@ async function albumList(view){
   try{data=await api('albums');}
   catch(error){status.textContent=error.message;return;}
   if(!view.isConnected)return;
+  const actions=view.querySelector('[data-create]');
+  if(data.trash)actions.innerHTML='<a href="#albums/trash" class="icon-button compact-action" aria-label="Trash ('+data.trash+')" title="Trash">'+icon('trash')+'</a>';
   if(data.canCreate){
-    view.querySelector('[data-create]').innerHTML='<button type="button" class="button primary gallery-contribute">'+icon('plus')+'<span>New album</span></button>';
-    view.querySelector('[data-create] button').onclick=event=>createAlbum(view,event.currentTarget);
+    actions.insertAdjacentHTML('beforeend','<button type="button" class="button primary gallery-contribute">'+icon('plus')+'<span>New album</span></button>');
+    actions.querySelector('button').onclick=event=>createAlbum(view,event.currentTarget);
   }
   status.textContent='';
   if(!data.albums.length){
@@ -96,6 +99,48 @@ async function albumList(view){
     return '<a class="album-card" href="#albums/'+esc(album.id)+'"><span class="album-cover">'+cover+'</span><span class="album-card-text"><strong>'+esc(album.title)+'</strong><small>'+esc(details.join(' · '))+'</small>'+(album.ownerName?'<small class="muted">By '+esc(album.ownerName)+'</small>':'')+'</span></a>';
   }).join('');
   for(const image of list.querySelectorAll('img'))image.onerror=()=>image.replaceWith(Object.assign(document.createElement('span'),{className:'album-cover-empty',innerHTML:icon('photo')}));
+}
+
+// Deleted albums wait here for 30 days. Their owner (or an administrator) can restore them or delete them forever.
+const trashDate=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'});
+async function trashList(view){
+  view.classList.add('gallery-page');
+  view.innerHTML='<header class="gallery-header"><div class="gallery-title"><a href="#albums" class="icon-button compact-action" aria-label="Back to Shared albums" title="Back to Shared albums">'+icon('back')+'</a>'+heading('Trash')+'</div></header>'+
+    '<p class="muted">Deleted albums stay here for 30 days, then they and everything in them are deleted for good. Only each album’s owner and administrators see it here.</p>'+
+    '<p class="muted gallery-status" role="status">Loading…</p><ul class="album-trash" data-trash></ul>';
+  const status=view.querySelector('[role=status]'),list=view.querySelector('[data-trash]');
+  let albums;
+  const load=async()=>{
+    try{({albums}=await api('albums?trash=1'));}
+    catch(error){status.textContent=error.message;return;}
+    if(!view.isConnected)return;
+    status.textContent=albums.length?'':'Trash is empty.';
+    list.innerHTML=albums.map(album=>{
+      const left=Math.max(0,Math.ceil((album.deletesAt-Date.now())/86400000));
+      const details=[album.items+' '+(album.items===1?'item':'items'),'Deleted '+trashDate.format(album.trashedAt)+(album.trashedBy?' by '+album.trashedBy:''),
+        left<=1?'Deletes within a day':left+' days left'];
+      return '<li class="album-trash-row" data-id="'+esc(album.id)+'"><span><strong>'+esc(album.title)+'</strong><small class="muted">'+esc(details.join(' · '))+'</small>'+(album.ownerName?'<small class="muted">By '+esc(album.ownerName)+'</small>':'')+'</span>'+
+        '<span class="album-trash-actions"><button type="button" class="button outline" data-restore>'+icon('undo')+'Restore</button><button type="button" class="button outline danger" data-forever>'+icon('trash')+'Delete forever</button></span></li>';
+    }).join('');
+  };
+  list.addEventListener('click',async event=>{
+    const button=event.target.closest('button'),row=button?.closest('[data-id]');
+    if(!row||button.disabled)return;
+    const album=albums.find(a=>a.id===row.dataset.id);
+    if(button.matches('[data-forever]')&&!await confirmAction('Delete “'+album.title+'” and all '+album.items+' photos and videos in it forever? This cannot be undone.',{label:'Delete forever',danger:true}))return;
+    button.disabled=true;
+    try{
+      if(button.matches('[data-restore]')){
+        await api(base(album.id)+'/restore',{method:'POST'});
+        notice('“'+album.title+'” restored.');
+      }else{
+        await api(base(album.id)+'?forever=1',{method:'DELETE'});
+        notice('“'+album.title+'” deleted forever.');
+      }
+      await load();
+    }catch(error){button.disabled=false;notice(error.message);}
+  });
+  await load();
 }
 
 function albumForm(album={}){
@@ -1033,7 +1078,7 @@ function albumPage(view,id,startItem){
   }
 
   function editSettings(opener){
-    const dialog=dialogShell('Album settings',albumForm(album)+(album.archive?'<hr><section class="stack" data-archive-section>'+archiveSection()+'</section>':'')+(album.canDelete?'<hr><section class="stack"><h3>Delete album</h3><p class="muted">Deletes the album and every photo and video in it for everyone.</p><button type="button" class="button outline danger" data-delete>'+icon('trash')+'Delete album</button></section>':''));
+    const dialog=dialogShell('Album settings',albumForm(album)+(album.archive?'<hr><section class="stack" data-archive-section>'+archiveSection()+'</section>':'')+(album.canDelete?'<hr><section class="stack"><h3>Delete album</h3><p class="muted">Moves the album to Trash, hiding it from everyone. You can restore it from Trash for 30 days; after that it and every photo and video in it are deleted.</p><button type="button" class="button outline danger" data-delete>'+icon('trash')+'Delete album</button></section>':''));
     const form=dialog.querySelector('form'),guard=protectInput(form),status=form.querySelector('[role=status]'),save=form.querySelector('[type=submit]');
     protectDialog(dialog,guard,{closeButton:form.querySelector('[data-cancel]')});
     form.onsubmit=async event=>{
@@ -1067,8 +1112,15 @@ function albumPage(view,id,startItem){
       }catch(error){status.textContent=error.message;button.disabled=false;}
     });
     dialog.querySelector('[data-delete]')?.addEventListener('click',async()=>{
-      if(!await confirmAction('Delete “'+album.title+'” and all '+(album.counts.total)+' photos and videos in it? Everyone loses access, and this cannot be undone.',{label:'Delete album',danger:true}))return;
-      try{await api(base(album.id),{method:'DELETE'});guard.saved();dialog.close();notice('Album deleted.');location.hash='#albums';}
+      if(!await confirmAction('Delete “'+album.title+'”? It moves to Trash and everyone loses access. You can restore it for 30 days; after that it and all '+(album.counts.total)+' photos and videos in it are deleted.',{label:'Move to Trash',danger:true}))return;
+      const id=album.id,title=album.title;
+      try{
+        await api(base(id),{method:'DELETE'});guard.saved();dialog.close();location.hash='#albums';
+        notice('“'+title+'” moved to Trash.',{undo:async()=>{
+          try{await api(base(id)+'/restore',{method:'POST'});notice('“'+title+'” restored.');location.hash='#albums/'+id;}
+          catch(error){notice(error.message);}
+        }});
+      }
       catch(error){status.textContent=error.message;}
     });
     dialog.addEventListener('close',()=>{if(opener.isConnected)opener.focus({preventScroll:true});},{once:true});

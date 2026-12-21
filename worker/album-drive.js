@@ -23,7 +23,7 @@ export const serveAlbumOriginal=(request,env,row,fetcher=fetch)=>serveDriveFile(
 
 // The next item of an archived album still in R2, oldest archive first.
 const candidates=`SELECT i.object_key AS key,i.album_id,i.mime FROM shared_album_items i JOIN shared_albums a ON a.id=i.album_id
-  WHERE a.archived_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM shared_album_drive d WHERE d.key=i.object_key)`;
+  WHERE a.archived_at IS NOT NULL AND a.trashed_at IS NULL AND NOT EXISTS(SELECT 1 FROM shared_album_drive d WHERE d.key=i.object_key)`;
 const itemExists='EXISTS(SELECT 1 FROM shared_album_items i WHERE i.object_key=shared_album_drive.key)';
 
 async function findFolder(env,fetcher,parent,key,value){
@@ -60,7 +60,7 @@ export async function moveAlbumsToDrive(env,now=Date.now(),{deadline=now+25_000,
   let moved=0;
   while(Date.now()<deadline){
     let row=await db.prepare(`SELECT d.* FROM shared_album_drive d JOIN shared_albums a ON a.id=d.album_id
-      WHERE d.drive_id IS NULL AND a.archived_at IS NOT NULL AND d.lease_until<? AND d.failures<5 ORDER BY d.started_at LIMIT 1`).bind(Date.now()).first();
+      WHERE d.drive_id IS NULL AND a.archived_at IS NOT NULL AND a.trashed_at IS NULL AND d.lease_until<? AND d.failures<5 ORDER BY d.started_at LIMIT 1`).bind(Date.now()).first();
     if(!row){
       const next=await db.prepare(candidates+' ORDER BY a.archived_at,i.created_at,i.id LIMIT 1').first();
       if(!next)break;
