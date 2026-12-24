@@ -46,12 +46,13 @@ with sync_playwright() as p:
             assert dialog.locator('.song-fullscreen-header').evaluate('''header => {
                 const title = header.querySelector('h2').getBoundingClientRect();
                 const controls = [...header.querySelectorAll('button,select')].filter(e=>e.getClientRects().length).map(e => e.getBoundingClientRect());
-                const bounds = header.getBoundingClientRect(), stage=header.nextElementSibling.getBoundingClientRect();
-                const rows=[...header.children].map(e=>e.getBoundingClientRect());
-                return title.width > 0 && controls.every(r=>r.left>=bounds.left-1&&r.right<=bounds.right+1&&r.top>=bounds.top-1&&r.bottom<=bounds.bottom+1)
-                    && bounds.bottom<=stage.top+1 && !header.parentElement.querySelector('footer')
-                    && (innerWidth>=740?Math.abs(rows[0].top-rows[1].top)<5:rows[1].top>=rows[0].bottom-1)
-                    && bounds.height <= (innerWidth>=740?43:82)
+                const rows=[...header.children].map(e=>e.getBoundingClientRect()), wide=innerWidth>=740;
+                const stage=header.nextElementSibling.getBoundingClientRect(), bounds=rows[1];
+                const inside=r=>rows.some(b=>r.left>=b.left-1&&r.right<=b.right+1&&r.top>=b.top-1&&r.bottom<=b.bottom+1);
+                return title.width > 0 && controls.every(inside)
+                    && rows[0].bottom<=stage.top+1 && !header.parentElement.querySelector('footer')
+                    && rows.every(r=>r.height<=43)
+                    && (wide?Math.abs(rows[0].top-rows[1].top)<5:rows[1].top>=stage.bottom-1&&Math.abs(rows[1].bottom-innerHeight)<1&&controls.some(r=>Math.abs(r.bottom-innerHeight)<1))
                     && (() => {
                         const key = header.querySelector('[data-song-key]');
                         const label = key.getBoundingClientRect();
