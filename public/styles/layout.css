@@ -886,12 +886,13 @@ html:has(.song-fullscreen[open]){overflow:hidden;overscroll-behavior:none}
 @media(min-width:740px){
   .song-fullscreen-header{flex-direction:row;align-items:center;gap:8px}
 }
-/* Without room for one row, the second row of controls sits flush with the bottom edge. */
+/* Without room for one row, the second row of controls sits centered, flush with the bottom edge. */
 @media(max-width:739.98px){
   .song-fullscreen{padding-bottom:0}
   .song-fullscreen-header{display:contents}
   .song-presentation-main{flex:none;padding-bottom:3px;border-bottom:1px solid var(--line)}
-  .song-presentation-nav{order:1;flex:none;padding-top:3px;border-top:1px solid var(--line)}
+  .song-presentation-nav{order:1;flex:none;justify-content:center;padding-top:3px;border-top:1px solid var(--line)}
+  .song-presentation-nav .song-key-controls{margin-inline-start:0}
 }
 .song-fullscreen-stage{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .song-fullscreen .song-lyrics{-webkit-text-size-adjust:none;text-size-adjust:none;column-gap:1.25em;column-fill:balance;line-height:1.4;padding-block:.35em}

@@ -57,7 +57,9 @@ with sync_playwright() as p:
                         const key = header.querySelector('[data-song-key]');
                         const label = key.getBoundingClientRect();
                         const buttons = key.nextElementSibling.getBoundingClientRect();
-                        return label.right <= buttons.left && Math.abs(buttons.right - bounds.right) < 1;
+                        const shown = [...key.closest('.song-presentation-nav').children].map(e=>e.getBoundingClientRect()).filter(r=>r.width);
+                        const centered = Math.abs((shown[0].left+shown.at(-1).right)/2 - (bounds.left+bounds.right)/2) < 1;
+                        return label.right <= buttons.left && (wide ? Math.abs(buttons.right - bounds.right) < 1 : centered);
                     })();
             }'''), (engine, width, height)
             assert stage.evaluate('(e) => e.scrollHeight <= e.clientHeight + 1'), (engine, width, height, stage.evaluate('(e) => [e.scrollHeight,e.clientHeight,e.firstElementChild.style.cssText,e.clientWidth]'))
@@ -85,7 +87,9 @@ with sync_playwright() as p:
                 const key=nav.querySelector('[data-song-key]').getBoundingClientRect();
                 const buttons=nav.querySelector('.song-transpose').getBoundingClientRect();
                 const next=nav.querySelector('[data-song-next]').getBoundingClientRect();
-                return next.right<=key.left && key.width>0 && key.right<=buttons.left && Math.abs(buttons.right-bounds.right)<1;
+                const shown=[...nav.children].map(e=>e.getBoundingClientRect()).filter(r=>r.width);
+                return next.right<=key.left && key.width>0 && key.right<=buttons.left && buttons.right<=bounds.right+1
+                    && Math.abs((shown[0].left+shown.at(-1).right)/2-(bounds.left+bounds.right)/2)<1;
             }''')
         dialog.get_by_role('button', name='Next section').click()
         page.wait_for_function("() => document.querySelector('[data-song-position]').textContent === '2 / 6'")
