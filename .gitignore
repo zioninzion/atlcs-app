@@ -28,3 +28,6 @@ dist/
 .*~
 *~
 !/.github/
+
+# Preserve native project exclusions in fresh clones
+!/mobile/**/.gitignore

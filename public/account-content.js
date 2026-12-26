@@ -120,7 +120,7 @@ export function resolveContentConflict(kind,item,keepLocal,expected){
   changed(kind);
   void syncContent(kind);
 }
-export const contentKinds=['scripture','song','reading-plan','reading-selection','reading-progress','seven-minutes'];
+export const contentKinds=['scripture','song','reading-plan','reading-selection','reading-progress','seven-minutes','message-notes'];
 export function startContentSync(){
   if(!deviceAccountId)return;
   const refresh=()=>{if(!document.hidden)for(const kind of contentKinds)void syncContent(kind);};

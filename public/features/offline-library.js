@@ -4,6 +4,7 @@ import {songVersions} from '../song-lyrics.js';
 import {mergeSongbase,hymnalBooks,hymnalDestination} from '../songbase-data.js';
 export {mergeSongbase};
 const key='/assets/songbase-offline-library-v1.json';
+const libraryStorage=()=>globalThis.acsMobileLibrary??globalThis.caches;
 const cacheName='acs-songbase-library-v1';
 const hymnalKey='/assets/english-hymnal-current.json';
 const bundledHymnal='/assets/english-hymnal-index.json';
@@ -35,9 +36,9 @@ function indexFrom(snapshot){
 
 async function hymnalIndex() {
   hymnalPromise??=(async()=>{
-    if(globalThis.caches){
+    if(libraryStorage()){
       try{
-        const cache=await caches.open(cacheName);
+        const cache=await libraryStorage().open(cacheName);
         const current=hymnalSongs((await (await cache.match(hymnalKey))?.json())?.songs);
         if(current)return current;
       }catch{/* The bundled index is independent of the library cache. */}
@@ -73,12 +74,12 @@ function announceSync(state,error='') {
 }
 
 async function savedLibrary(){
-  if(!globalThis.caches)return null;
-  snapshotPromise??=(async()=>{try{return await (await (await caches.open(cacheName)).match(key))?.json()||null;}catch{return null;}})();
+  if(!libraryStorage())return null;
+  snapshotPromise??=(async()=>{try{return await (await (await libraryStorage().open(cacheName)).match(key))?.json()||null;}catch{return null;}})();
   return snapshotPromise;
 }
 export async function syncSongbase({force=false}={}){
-  if(!globalThis.caches){announceSync('failed','Offline storage is unavailable in this browser.');return false;}
+  if(!libraryStorage()){announceSync('failed','Offline storage is unavailable in this browser.');return false;}
   if(globalThis.navigator?.onLine===false){announceSync('offline');return false;}
   if(pending)return pending;
   if(!force&&Date.now()-lastAttempt<60000)return false;
@@ -138,7 +139,7 @@ export async function syncSongbase({force=false}={}){
     }
     const nextIndex=indexFrom(next);
     // Each cache entry is replaced atomically. The hymnal remains usable independently.
-    const cache=await caches.open(cacheName);
+    const cache=await libraryStorage().open(cacheName);
     await cache.put(key,Response.json(next));
     snapshotPromise=Promise.resolve(next);
     catalogPromise=null;

@@ -98,6 +98,7 @@ test('personal songs, Scripture overrides, reading plans and completion history 
     ['reading-plan',saved(plan,{id:plan,name:'Morning reading',entries:[[date,'John 1']]})],
     ['reading-selection',saved('active',plan)],
     ['reading-progress',saved(plan+'|'+date,{'42:1':'2026-12-05T13:15:44.000Z',previous:true})],
+    ['message-notes',saved(randomUUID(),{outline:'[1:15] ___',fields:['Grace','Personal reflection']})],
     ['song',saved(randomUUID(),{title:'Personal hymn',lyrics:'[C]Grace shines so brightly',lang:'english',author:'Reader'})]
   ];
   for(const [kind,record] of values){

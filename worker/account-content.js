@@ -14,10 +14,13 @@ const text=(value,max)=>typeof value==='string'&&value.length<=max;
 const day=value=>text(value,10)&&datePattern.test(value)&&
   Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
-const kinds=new Set(['song','scripture','reading-plan','reading-progress','reading-selection','seven-minutes']);
+const kinds=new Set(['song','scripture','reading-plan','reading-progress','reading-selection','seven-minutes','message-notes']);
 const readingKinds=new Set(['reading-plan','reading-progress','reading-selection']);
 
 async function validValue(kind,item,value,asset){
+  if(kind==='message-notes')return groupId.test(item)&&object(value)&&text(value.outline,5000)&&
+    Array.isArray(value.fields)&&value.fields.length<=150&&value.fields.every(field=>text(field,4000))&&
+    JSON.stringify(value).length<=40000;
   if(kind==='seven-minutes')return (uuid.test(item)||isGuidedRevivalCompletionId(item))&&
     Number.isSafeInteger(value)&&value>0&&value<=8640000000000000;
   if(kind==='song')return uuid.test(item)&&(value===null||(object(value)&&text(value.title,160)&&value.title.trim()&&

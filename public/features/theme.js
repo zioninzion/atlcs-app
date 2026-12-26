@@ -85,7 +85,7 @@ export function renderSettings(view){
   const sync=document.createElement('section');
   sync.className='panel settings-panel';
   view.append(sync);
-  const descriptions={song:'Custom song',scripture:'Scripture schedule','seven-minutes':'Seven Minutes with the Lord','reading-plan':'Reading plan',
+  const descriptions={'message-notes':'Message notes',song:'Custom song',scripture:'Scripture schedule','seven-minutes':'Seven Minutes with the Lord','reading-plan':'Reading plan',
     'reading-selection':'Selected reading plan','reading-progress':'Reading progress'};
   const summarize=value=>{
     if(value===null)return 'Removed';

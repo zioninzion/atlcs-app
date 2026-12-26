@@ -1506,3 +1506,33 @@ button.schedule-row:hover{background:var(--surface-muted)}
 .library-clash .check-row input,.library-settings-choices .check-row input{margin-top:.2rem}
 .library-settings-choices{border:0;padding:0;margin:0}
 .library-settings-choices legend{font-weight:700;margin-bottom:.4rem}
+
+/* Ask: questions and confirmed changes in plain language. */
+.ask-dialog[open]{display:flex;flex-direction:column;height:min(720px,calc(100dvh - 24px));overflow:hidden}
+.ask-dialog>*{flex:none}
+.ask-dialog>.ask-log{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:.75rem;padding:.25rem 2px .75rem;overflow-wrap:anywhere}
+.ask-log>*{flex:none;margin:0}
+.ask-log:focus{outline:none}
+.ask-log:focus-visible{outline:2px solid var(--focus,currentColor);outline-offset:-2px}
+.ask-examples{display:flex;flex-wrap:wrap;gap:.4rem}
+.ask-examples .button{min-height:44px;white-space:normal;text-align:left}
+.ask-mine{align-self:flex-end;max-width:85%;padding:.55rem .8rem;border-radius:14px 14px 4px 14px;background:var(--surface-muted);white-space:pre-wrap}
+.ask-answer{display:grid;gap:.5rem;scroll-margin-top:.25rem}
+.ask-answer :is(p,ul){margin:0}
+.ask-answer>ul{padding-left:1.2rem;display:grid;gap:.2rem}
+.ask-card{display:grid;gap:.5rem;padding:.75rem;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.ask-card h3{font-size:.8rem;color:var(--muted)}
+.ask-card ul{list-style:none;padding:0;display:grid;gap:.35rem}
+.ask-card li small{display:block;color:var(--muted)}
+.ask-card .button{min-height:44px}
+.ask-card[data-state=closed]{opacity:.65}
+.ask-saved{display:inline-flex;align-items:center;gap:.3rem;color:var(--staff-confirm);font-weight:600}
+.ask-saved svg{width:1.1em;height:1.1em}
+.ask-busy{color:var(--muted)}
+.ask-form{display:flex;align-items:flex-end;gap:.5rem;padding-top:.6rem;border-top:1px solid var(--line)}
+.ask-form label{flex:1;min-width:0}
+.ask-form textarea{display:block;width:100%;resize:none;max-height:8rem;padding:.55rem .7rem;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);font:inherit;font-size:max(1rem,16px)}
+.ask-form .icon-button{width:44px;height:44px;flex:none}
+.ask-about{margin-top:.5rem;color:var(--muted);font-size:.82rem}
+.ask-about p{margin:.35rem 0 0}
+@media(max-width:360px){.topbar:has(.header-ask) .mobile-brand>a:not(.logo-link){display:none}}

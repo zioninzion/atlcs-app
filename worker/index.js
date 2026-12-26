@@ -41,7 +41,7 @@ import { eventRoute,pruneEventTrash } from './events.js';
 import { profileRoute } from './profile.js';
 import { feedbackStatus,submitFeedback } from './feedback.js';
 import { preferenceRoute } from './preferences.js';
-import { inboxVisibilityTimes,notificationSettingsRoute,visibleInboxFilter } from './notification-settings.js';
+import { notificationSettingsRoute,unreadCounts } from './notification-settings.js';
 import {mediaDocuments} from './media-documents.js';
 import { transcriptRoute } from './transcripts.js';
 import { homePhotoDisplay,manageHomePhotos,publicHomePhotos } from './home-photos.js';
@@ -72,20 +72,7 @@ async function route(request,env,ctx,identity) {
   if (['message-unread','notification-unread'].includes(handle)&&!id&&method==='GET') {
     if(handle==='message-unread') requireCommunityMembership(identity);
     else if(!identity.email) throw new RequestError('Sign in to view unread notifications.',401);
-    const user=identity.userId;
-    const community=identity.communityApproved||identity.admin;
-    const messageCounts=`(SELECT COUNT(*) FROM direct_messages m JOIN direct_conversations c ON c.id=m.conversation_id
-      WHERE (c.first_user=? OR c.second_user=?) AND m.sender_id<>? AND m.read_at IS NULL AND m.deleted_at IS NULL) AS direct,
-      (SELECT COUNT(*) FROM members u JOIN messages m ON m.group_id=u.group_id LEFT JOIN group_reads r ON r.group_id=u.group_id AND r.user_id=u.user_id
-        WHERE u.user_id=? AND m.user_id<>? AND m.deleted_at IS NULL AND m.id>COALESCE(r.last_id,0)) AS groups`;
-    const inboxCounts=`COUNT(*) AS notifications,COUNT(DISTINCT CASE WHEN path GLOB '#announcements/*' THEN path END) AS announcements,
-      COUNT(CASE WHEN path NOT GLOB '#messages*' AND path NOT GLOB '#direct-message/*' THEN 1 END) AS other`;
-    const counts=await env.DB.prepare('SELECT '+(community?messageCounts:'0 AS direct,0 AS groups')+
-      (handle==='notification-unread'?','+inboxCounts+' FROM notification_inbox WHERE user_id=? AND read_at IS NULL'+visibleInboxFilter(identity):''))
-      .bind(...(community?[user,user,user,user,user]:[]),...(handle==='notification-unread'?[user,...inboxVisibilityTimes()]:[])).first();
-    const total=counts.direct+counts.groups;
-    if(handle==='message-unread') return json({direct:counts.direct,groups:counts.groups,total});
-    return json({total,announcements:counts.announcements,notifications:counts.notifications,deviceTotal:total+counts.other});
+    return json(await unreadCounts(env.DB,identity,handle));
   }
   if (['groups','reels','direct-messages','chat-search','chat-attachments'].includes(handle)) requireCommunityMembership(identity);
   if (handle==='chat-search'&&!id&&method==='GET') return searchChats(request,env.DB,identity.userId);
@@ -106,6 +93,7 @@ async function route(request,env,ctx,identity) {
   if(handle==='payment-security'&&!action)return paymentSecurityRoute(request,env,identity,id);
   if (handle==='appointments'&&!action)return (await import('./staff-students.js')).studentAppointments(request,env.DB,identity,id);
   if(handle==='staff'&&id==='library')return (await import('./staff-library.js')).staffLibrary(request,env,identity,action,ctx);
+  if(handle==='staff'&&id==='ask'&&!action)return (await import('./staff-assistant.js')).staffAsk(request,env,identity,ctx);
   if (handle==='staff') return (await import('./staff.js')).staffRoute(request,env.DB,identity,notice=>
     queuePush(ctx,env,'staff_appointment',{user:notice.user_id,deliveryCategory:notice.category,inboxId:notice.inbox?notice.id:undefined},notice.title,notice.body,notice.path,notice.id));
   if (handle==='finance'&&id==='budget') return (await import('./finance-budget.js')).financeBudgetRoute(request,env.DB,identity);
@@ -244,7 +232,10 @@ export default {
     return secured;
   }
 };
+import {nativeAssociation} from './native-links.js';
 async function handleRequest(request,env,ctx) {
+    const associationPath=new URL(request.url).pathname;
+    if(associationPath.startsWith('/.well-known/')&&['GET','HEAD'].includes(request.method))return nativeAssociation(associationPath,env);
     const url=new URL(request.url);
   if (['GET','HEAD'].includes(request.method)&&['/signup','/signup/','/signup.html'].includes(url.pathname)) {
     return new Response(null,{status:302,headers:{Location:'/#signup','Cache-Control':'no-store'}});

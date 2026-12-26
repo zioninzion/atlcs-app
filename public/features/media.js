@@ -2,6 +2,7 @@
 const bindPhotoPreviews=(...args)=>void import('./photo-viewer.js').then(module=>module.bindPhotoPreviews(...args));
 const bindChatPdfViewer=(...args)=>void import('./pdf-reader.js').then(module=>module.bindChatPdfViewer(...args));
 import {bindSearchEnter,get,put,esc,time,heading,searchField,bindSearchClear,linkButton,row,empty,recordingDateLabel,adminEditLink,youtubeMark,shareLinkButton,icon,iconButton,showDialog} from '../ui.js';
+import {mountMessageNotes} from './message-notes.js';
 import {stack,section,block,collectionLink} from './components.js';
 import {mediaSortOptions,sortMedia} from './media-order.js';
 import {api,readNotificationsAt} from '../api.js';
@@ -339,6 +340,7 @@ export function createMediaViews(store,player){
         esc(item.video)+'">Open on YouTube</a></div>');
     }
     wireDownload(after,item,view);
+    mountMessageNotes(after,item,player);
     const documents=document.createElement('section');
     documents.className='panel';
     documents.hidden=true;

@@ -1,0 +1,19 @@
+{
+  "appId": "app.atlcs.students",
+  "appName": "ACS",
+  "webDir": "dist",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "PushNotifications": {
+      "presentationOptions": [
+        "badge",
+        "banner",
+        "list",
+        "sound"
+      ]
+    }
+  },
+  "loggingBehavior": "none"
+}

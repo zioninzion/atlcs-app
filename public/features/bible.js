@@ -7,7 +7,7 @@ import {bibleBookPath,bibleTranslationAbbreviation,bibleTranslations} from '../b
 import {keyboardShortcutsEnabled,openKeyboardHelp,showDialog,bindSearchEnter,deviceAccountId,initialProfile,addFieldClear,get,put,esc,heading,notice,row,empty,icon,searchField,bindSearchClear,iconButton,confirmAction,linkButton} from '../ui.js';
 import {biblePassage,lookupItemRoute,readingPlanDestination} from '../item-links.js';
 import {verseDialog,wireSavedVerses,wireVerseTools} from './verse-tools.js';
-import {downloadTranslation,fetchJSON} from './data.js';
+import {downloadTranslation,fetchJSON,translationProgress} from './data.js';
 import {openReadingPlanEditor,readingPlanWeekdays} from './reading-plans.js';
 import {focusDirectionalItem,itemDirection} from './navigation.js';
 import {consumeSearchPhrase,markSearchPhrase,transientSearchMarks} from './search-phrase.js';
@@ -1276,9 +1276,23 @@ export function reading(view,part='',{searchPhrase}={}) {
       const download=dialog.querySelector('[data-download-version]');
       const downloadStatus=dialog.querySelector('[data-download-status]');
       const updateDownload=()=>{
-        download.hidden=versionSelect.value==='rcv';
+        download.hidden=versionSelect.value==='rcv'&&!globalThis.acsMobileLibrary;
+        const count=translationProgress(versionSelect.value);
+        if(globalThis.acsMobileLibrary){
+          download.hidden=count===66;
+          download.textContent=count?'Resume download':'Download translation for offline reading';
+        }
+        if(globalThis.acsMobileLibrary&&count!==undefined){
+          downloadStatus.textContent=count===66?bibleTranslations[versionSelect.value]+' is available offline.':count+' of 66 books saved.';
+          return;
+        }
         downloadStatus.textContent=download.hidden?'The Recovery Version is included with the offline app.':'';
       };
+      if(globalThis.acsMobileLibrary){
+        const refresh=()=>{if(!download.disabled)updateDownload();};
+        window.addEventListener('acs-translation-progress',refresh);
+        dialog.addEventListener('close',()=>window.removeEventListener('acs-translation-progress',refresh),{once:true});
+      }
       updateDownload();
       download.onclick=async()=>{
         const name=bibleTranslations[versionSelect.value];
@@ -1286,6 +1300,7 @@ export function reading(view,part='',{searchPhrase}={}) {
         downloadStatus.textContent='Preparing '+name+'…';
         try{
           await downloadTranslation(versionSelect.value,count=>{downloadStatus.textContent=name+' · '+count+' of 66 books';});
+          if(globalThis.acsMobileLibrary)updateDownload();
           downloadStatus.textContent=name+' is available offline.';
         }catch(error){downloadStatus.textContent=error.message+' Download again to resume.';}
         finally{download.disabled=versionSelect.disabled=false;}

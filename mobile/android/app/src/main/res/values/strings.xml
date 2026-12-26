@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ACS</string>
+    <string name="title_activity_main">ACS</string>
+    <string name="package_name">app.atlcs.students</string>
+    <string name="custom_url_scheme">app.atlcs.students</string>
+</resources>

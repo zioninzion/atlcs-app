@@ -1,10 +1,10 @@
 import {populateStaffTimesheets} from './staff-onboarding.js';
-import {staffNoticeWrite} from './staff-notifications.js';
+import {staffNoticeWrite,staffStartedSql} from './staff-notifications.js';
 import {staffCoordRoute} from './staff-coord.js';
 import {RequestError} from './common.js';
 import {groupId,payload,short} from './http.js';
 import {canManage,isStaff,isStaffCoach,requireManagement,staffRoleKeys} from './roles.js';
-import {appointmentCategoryId,addDays,attendance,currentWeek,dayDistance,due,eventSlot,goals,groups,hours,staffDay,peopleStats,semester,submission,weekday,weekOfDate,weekStart} from '../public/staff-calc.js';
+import {appointmentCategoryId,addDays,attendance,currentWeek,dayDistance,due,eventSlot,goals,groups,hours,staffDay,startedBy,peopleStats,semester,submission,weekday,weekOfDate,weekStart} from '../public/staff-calc.js';
 import {visibleStudent,appointmentProjection,withStudents,studentRecordId,staffStudentsRoute,lastMeetingSql,studentAssignedSql} from './staff-students.js';
 import {csvRows} from '../public/csv.js';
 import {standardCategories,standardSchedule} from './staff-standard.js';
@@ -36,6 +36,7 @@ const staffUsers=db=>all(db,staffUsersSql+' ORDER BY name COLLATE NOCASE,id',...
 const participantTermsSql=`SELECT t.*, EXISTS(SELECT 1 FROM staff_weeks w WHERE w.term_id=t.id AND w.user_id=?)
   OR EXISTS(SELECT 1 FROM staff_schedule_entries e WHERE e.term_id=t.id AND e.user_id=?) AS participated
   FROM staff_terms t`;
+const staffStarted=async(db,user)=>(await one(db,`SELECT ${staffStartedSql('?')} AS started`,user)).started;
 const activeTerm=db=>one(db,'SELECT * FROM staff_terms WHERE active=1');
 const termById=async(db,value)=>{
   const term=await one(db,'SELECT * FROM staff_terms WHERE id=?',id(value));
@@ -905,8 +906,9 @@ const appointmentStudentNames=`(SELECT group_concat(s.name, ', ' ORDER BY s.name
 async function staffToday(db,identity,days){
   const now=Date.now(),{date,minute}=staffDay(now),user=identity.userId,term=await activeTerm(db);
   const week=term?weekOfDate(term,date):null;
-  const [profile,schedule,overdueCandidates,students,events,carry,pickups,handoffOptions,handoffs]=await Promise.all([
+  const [profile,started,schedule,overdueCandidates,students,events,carry,pickups,handoffOptions,handoffs]=await Promise.all([
     one(db,"SELECT name FROM profiles WHERE user_id=?",user),
+    staffStarted(db,user),
     week&&week>=1&&week<=term.weeks?readWeek(db,user,term.id,week):null,
     term?all(db,`SELECT w.week FROM staff_weeks w WHERE user_id=? AND term_id=? AND counted=1 AND submitted_at IS NULL
       AND EXISTS(SELECT 1 FROM staff_schedule_entries e WHERE e.user_id=w.user_id AND e.term_id=w.term_id AND e.week=w.week)
@@ -938,7 +940,7 @@ async function staffToday(db,identity,days){
   return response({date,pickups,handoffOptions,handoffs,name:profile?.name??'',term:term?.id??null,week:schedule?.week??null,revision:schedule?.revision??null,
     locked:Boolean(schedule?.submitted_at),entries:[...carry.map(withStudents).map(entry=>({...entry,
       start_minute:240,end_minute:entry.end_minute-1440,continuation:true})),...(schedule?.entries.filter(entry=>entry.date===date)??[])],
-    overdue:overdueCandidates.filter(row=>now>due(term,row.week)).map(row=>row.week),students,events});
+    overdue:overdueCandidates.filter(row=>now>due(term,row.week)&&startedBy(term,row.week,started)).map(row=>row.week),students,events});
 }
 
 async function eventSeriesPreview(db,user,eventId){
@@ -1152,9 +1154,9 @@ async function handleStaffRoute(request,db,identity,notify){
   if(['students','options'].includes(route))return staffStudentsRoute(request,db,identity,route,a,b,c,d,notify);
   if(method==='GET'){
     if(route==='me'&&!a){
-      const [term,terms,cats,list,prefs,staff]=await Promise.all([activeTerm(db),all(db,`SELECT * FROM (${participantTermsSql}) ORDER BY start_date DESC`,user,user),
-        categories(db,user),templates(db,user),settings(db,user),staffUsers(db)]);
-      return response({user,staff:staff.map(({id,name})=>({id,name})),admin:identity.admin,intern:identity.roles?.includes('intern')??false,coach:isStaffCoach(identity),manageEvents:canManage(identity,'events'),manageFinance:canManage(identity,'finance'),term,terms,categories:cats,templates:list,settings:prefs,
+      const [term,terms,cats,list,prefs,staff,started]=await Promise.all([activeTerm(db),all(db,`SELECT * FROM (${participantTermsSql}) ORDER BY start_date DESC`,user,user),
+        categories(db,user),templates(db,user),settings(db,user),staffUsers(db),staffStarted(db,user)]);
+      return response({user,started,staff:staff.map(({id,name})=>({id,name})),admin:identity.admin,intern:identity.roles?.includes('intern')??false,coach:isStaffCoach(identity),manageEvents:canManage(identity,'events'),manageFinance:canManage(identity,'finance'),term,terms,categories:cats,templates:list,settings:prefs,
         standard:defaultTemplate(list,prefs,user)?.id??null});
     }
     if(route==='archive'&&a&&b&&!c){

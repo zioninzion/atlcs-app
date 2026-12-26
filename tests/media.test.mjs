@@ -14,6 +14,12 @@ test('transcript publication, search, authorization and deletion',async()=>{
  db.prepare('INSERT INTO media_admins VALUES (?)').run(users[0].id);
  const id=randomUUID();db.prepare('INSERT INTO media_items (id,title,description,collection,video,audio,artwork,duration,reel,created,updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(id,'John','Description','Bible','','https://example.test/audio.mp3','',60,0,Date.now(),Date.now());
  const req=(who,path,body)=>worker.fetch(new Request('https://example.test/api/'+path,{method:body===undefined?'GET':'PUT',headers:{cookie:'acs_account='+users[who].token,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify({body})})}),env,{waitUntil:()=>{}});
+ const outline='transcripts/'+id+'/outline';
+ assert.equal((await req(1,outline,'Private')).status,403);
+ assert.equal((await req(0,outline,'___ '.repeat(101))).status,400);
+ assert.equal((await req(0,outline,'[0:15] ___ [John 3:16]')).status,200);
+ assert.equal((await (await req(1,outline)).json()).body,'[0:15] ___ [John 3:16]');
+ assert.equal((await (await req(1,'transcripts/'+id)).json()).body,'');
  assert.equal((await req(1,'transcripts/'+id,'Not allowed')).status,403);
  assert.equal((await req(0,'transcripts/'+id,'A'.repeat(5001))).status,400);
  assert.equal((await req(0,'transcripts/'+id,'In Him was life, and the life was the light of men.')).status,200);

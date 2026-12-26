@@ -1,0 +1,9 @@
+
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+/ios/App/CapApp-SPM/symlinks/
+google-services.json
+*.p8
+*firebase-adminsdk*.json

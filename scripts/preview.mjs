@@ -129,6 +129,9 @@ const env={
     try {const value=queries.map(q=>q.execute());db.exec('COMMIT');return value;}
     catch(error){db.exec('ROLLBACK');throw error;}
   }},
+  // Ask in the Team portal. A fixture can stand in for the Claude API with a local server (tools/fake-claude.mjs).
+  ANTHROPIC_API_KEY:process.env.ANTHROPIC_API_KEY,
+  ACS_ASK_TEST_URL:process.env.ACS_ASK_TEST_URL,
   ACS_YOUTUBE_API_KEY:process.env.ACS_YOUTUBE_API_KEY,
   // A browser fixture can stand in for Google Drive (large Library files) with a local server.
   ACS_DRIVE_TEST_GOOGLE:process.env.ACS_DRIVE_TEST_GOOGLE,

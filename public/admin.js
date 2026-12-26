@@ -106,7 +106,7 @@ function mediaItem(m,manual=false,index=0,total=0) {
   return '<article class="list-row admin-media-row selectable-media-row"><label class="check-label"><input type="checkbox" data-media-select value="'+esc(m.id)+'" aria-label="Select '+esc(m.title)+'"></label><span class="row-icon">'+icon(m.video?'video':'headphones')+'</span><div><h3>'+esc(m.title)+'</h3><p class="muted">'+esc([m.collection,recordingDateLabel(m.recordedOn),m.reel?'Glimmer':''].filter(Boolean).join(' · '))+'</p>'+
     '<span class="admin-status-badge" data-state="'+(upcoming(m)?'scheduled':'published')+'">'+(upcoming(m)?'Scheduled':'Published')+'</span>'+(upcoming(m)?'<p class="muted">Scheduled for '+esc(releaseFormat.format(m.releaseAt))+'</p>':'')+'</div>'+
     '<div class="admin-row-actions">'+reorder+[
-      ['edit','Edit recording','edit'],['transcript','Edit transcript','transcript'],['documents','Manage documents','folder']
+      ['edit','Edit recording','edit'],['transcript','Edit transcript','transcript'],['outline','Edit message outline','book'],['documents','Manage documents','folder']
     ].map(([action,label,glyph])=>iconButton(glyph,label,{attributes:'data-'+action+'="'+esc(m.id)+'"'})).join('')+'<details class="admin-row-menu"><summary class="icon-button" aria-label="More recording actions">'+icon('ellipsis')+'</summary><div><button class="button outline danger" type="button" data-remove="'+esc(m.id)+'">'+icon('trash')+'Remove recording</button></div></details></div></article>';
 }
 
@@ -1328,7 +1328,7 @@ export function renderAdmin(view,onChange) {
       manualHelp.hidden=!manual;
       for (const input of list.querySelectorAll('[data-media-select]')) input.checked=chosen.has(input.value);
       if(draft){
-        const row=[...list.querySelectorAll('[data-transcript]')].find(button=>button.dataset.transcript===draft.dataset.transcriptEditor)?.closest('article');
+        const row=[...list.querySelectorAll('[data-transcript],[data-outline]')].find(button=>button.dataset.transcript===draft.dataset.transcriptEditor)?.closest('article');
         (row??list.lastElementChild)?.after(draft);
         if(!draft.isConnected)list.append(draft);
       }
@@ -1507,22 +1507,26 @@ export function renderAdmin(view,onChange) {
       refresh().catch(error=>status.textContent=error.message);
     });
     list.querySelectorAll('[data-transcript]').forEach(button=>button.addEventListener('click',async()=>{
-      const id=button.dataset.transcript;
+      const outline=!!button.dataset.outline;
+      const id=button.dataset.outline||button.dataset.transcript;
+      const path='transcripts/'+id+(outline?'/outline':'');
+      const label=outline?'message outline':'transcript';
       const previous=area.querySelector('[data-transcript-editor]');
-      if (previous?.dataset.transcriptEditor===id) {previous.elements.body.focus();return;}
-      if (previous&&hasUnsavedInput(previous)&&!await confirmAction('Discard this transcript edit?',{label:'Discard changes',danger:true})) return;
+      if (previous?.dataset.transcriptEditor===id&&previous.dataset.editorKind===label) {previous.elements.body.focus();return;}
+      if (previous&&hasUnsavedInput(previous)&&!await confirmAction('Discard these unsaved changes?',{label:'Discard changes',danger:true})) return;
       try{
-        const {body}=await api('transcripts/'+id);
+        const {body}=await api(path);
         if(!button.isConnected)return;
         previous?.remove();
         const editor=document.createElement('form');
         editor.className='panel block';
         editor.dataset.transcriptEditor=id;
-        editor.innerHTML='<h3>Edit transcript</h3><label class="field"><span>Transcript or excerpt (up to 5,000 characters)</span><textarea name="body" maxlength="5000" rows="12"></textarea></label><button class="button primary" type="submit">Save transcript</button><p role="status"></p>';
+        editor.dataset.editorKind=label;
+        editor.innerHTML='<h3>Edit '+label+'</h3><label class="field"><span>'+(outline?'Separate sections with a blank line. Use ___ for answers, [John 3:16] for Scripture and [2:15] for playback. Up to 50 sections and 100 blanks.':'Transcript or excerpt')+' (up to 5,000 characters)</span><textarea name="body" maxlength="5000" rows="12"></textarea></label><button class="button primary" type="submit">Save '+label+'</button><p role="status"></p>';
         editor.elements.body.value=body;
         button.closest('article').after(editor);
         protectInput(editor);
-        bindForm(editor,async data=>{await api('transcripts/'+id,jsonRequest('PUT',{body:data.get('body')}));notice('Transcript saved.');editor.remove();},{lockFields:true});
+        bindForm(editor,async data=>{await api(path,jsonRequest('PUT',{body:data.get('body')}));notice('Saved '+label+'.');editor.remove();},{lockFields:true});
         editor.elements.body.focus();
       }catch(e){notice(e.message);}
     }));

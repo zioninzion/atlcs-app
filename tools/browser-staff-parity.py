@@ -45,6 +45,7 @@ def register(playwright, name, role=None):
             connection.execute('INSERT INTO media_admins(user_id) VALUES(?)', (user,))
         elif role:
             connection.execute('INSERT INTO account_roles(user_id,role) VALUES(?,?)', (user, role))
+        connection.execute('UPDATE members SET joined=0 WHERE user_id=?', (user,))
     return api, user
 
 
@@ -636,7 +637,7 @@ def compare_week(prototype, acs, api, term, width, prefix):
     choose_week(prototype, '[data-a=wsel]', 2)
     choose_week(acs, '[data-act=pick-week]', 2)
     expect(prototype.locator('.od')).to_be_visible()
-    # Staff onboarded by the standard setup have every past week filled, so several can be overdue.
+    # Weeks from before the person joined the staff are not overdue, so the fixture account must predate week 1.
     expect(acs.get_by_text(re.compile(r'^(Week 1 is overdue|\d+ weeks are overdue)$'))).to_be_visible()
     prototype.locator('.od [data-a=gow]').click()
     acs.get_by_role('button', name='Go to week 1').click()

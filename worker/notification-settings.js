@@ -1,3 +1,4 @@
+import {nativeRegistration} from './native-push.js';
 import { RequestError } from './common.js';
 import { json,payload } from './http.js';
 import { validatePushKeys } from './push.js';
@@ -35,10 +36,28 @@ export const visibleInboxFilter=identity=>communityInboxFilter(identity)+`
       AND (a.release_at IS NULL OR a.release_at<=?)))`;
 export const inboxVisibilityTimes=(now=Date.now())=>[now-86400000,now,now];
 
+export async function unreadCounts(db,identity,handle='notification-unread'){
+    const user=identity.userId;
+    const community=identity.communityApproved||identity.admin;
+    const messageCounts=`(SELECT COUNT(*) FROM direct_messages m JOIN direct_conversations c ON c.id=m.conversation_id
+      WHERE (c.first_user=? OR c.second_user=?) AND m.sender_id<>? AND m.read_at IS NULL AND m.deleted_at IS NULL) AS direct,
+      (SELECT COUNT(*) FROM members u JOIN messages m ON m.group_id=u.group_id LEFT JOIN group_reads r ON r.group_id=u.group_id AND r.user_id=u.user_id
+        WHERE u.user_id=? AND m.user_id<>? AND m.deleted_at IS NULL AND m.id>COALESCE(r.last_id,0)) AS groups`;
+    const inboxCounts=`COUNT(*) AS notifications,COUNT(DISTINCT CASE WHEN path GLOB '#announcements/*' THEN path END) AS announcements,
+      COUNT(CASE WHEN path NOT GLOB '#messages*' AND path NOT GLOB '#direct-message/*' THEN 1 END) AS other`;
+    const counts=await db.prepare('SELECT '+(community?messageCounts:'0 AS direct,0 AS groups')+
+      (handle==='notification-unread'?','+inboxCounts+' FROM notification_inbox WHERE user_id=? AND read_at IS NULL'+visibleInboxFilter(identity):''))
+      .bind(...(community?[user,user,user,user,user]:[]),...(handle==='notification-unread'?[user,...inboxVisibilityTimes()]:[])).first();
+    const total=counts.direct+counts.groups;
+    if(handle==='message-unread') return {direct:counts.direct,groups:counts.groups,total};
+    return {total,announcements:counts.announcements,notifications:counts.notifications,deviceTotal:total+counts.other};
+}
+
 export async function notificationSettingsRoute(request,env,ctx,identity,handle,id,action) {
   const user=identity.userId;
   const db=env.DB;
   const method=request.method;
+  if(handle==='push'&&id==='native'&&!action&&['GET','POST','DELETE'].includes(method))return nativeRegistration(request,env,identity);
   if(handle==='inbox'&&(id==='announcement'||id==='feedback')&&action&&method==='POST') {
     if(!identity.email)throw new RequestError('Sign in to mark notifications read.',401);
     const path=(id==='feedback'?'#feedback/':'#announcements/')+action;

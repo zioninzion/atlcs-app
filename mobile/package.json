@@ -1,0 +1,27 @@
+{
+  "name": "atlcs-mobile",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "sync": "npm run build && cap sync",
+    "ios": "cap open ios",
+    "android": "cap open android",
+    "test": "npm run build && node --test smoke.test.mjs tests/platform.test.mjs && node tests/message-notes.mjs",
+    "test:webkit": "npm run build && ACS_WEBKIT=1 node --test smoke.test.mjs",
+    "test:session": "npm run sync && node tests/native-session.mjs",
+    "check:push": "node check-push.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/app": "9.0.3",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1",
+    "@capacitor/push-notifications": "9.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1",
+    "playwright-core": "1.66.1"
+  }
+}

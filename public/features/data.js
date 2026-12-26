@@ -9,12 +9,13 @@ async function loadTranslationBook(code,book,requireCurrent){
   const revision=revisions[code]?.[book];
   if(!revision)throw new Error('Unknown Bible book.');
   const path='/'+bibleBookPath(code,book);
-  const cache=await globalThis.caches?.open(translationCache).catch(()=>null);
+  const cache=await (globalThis.acsMobileLibrary??globalThis.caches)?.open(translationCache).catch(()=>null);
   const saved=await cache?.match(path).catch(()=>null);
   if(saved?.headers.get('X-ACS-Book-Revision')===revision)return saved.json();
   try{
     if(navigator.onLine===false)throw new Error('Connect to download this book.');
     const response=await fetch(path+'?revision='+revision,{cache:'no-cache',signal:AbortSignal.timeout(15000)});
+    if(response.status===401||response.status===403)throw Object.assign(Error('Sign in to download this book.'),{status:response.status});
     if(!response.ok)throw new Error('This book could not be downloaded.');
     const bytes=await response.arrayBuffer();
     const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
@@ -28,7 +29,7 @@ async function loadTranslationBook(code,book,requireCurrent){
     }else if(requireCurrent)throw new Error('Offline storage is unavailable.');
     return data;
   }catch(error){
-    if(saved&&!requireCurrent)return saved.json();
+    if(saved&&!requireCurrent&&!error.status)return saved.json();
     throw error;
   }
 }
@@ -39,17 +40,70 @@ function translationBook(code,book,requireCurrent=false){
   return inFlight.get(key);
 }
 
-export async function downloadTranslation(code,progress){
-  if(code==='rcv'||!Object.hasOwn(bibleTranslations,code))return;
-  let done=0;
-  await whileHolding('Bible translation download',async()=>{
-    for(let start=0;start<66;start+=3){
-      await Promise.all(Array.from({length:Math.min(3,66-start)},async (_,offset)=>{
-        await translationBook(code,start+offset,true);
-        progress(++done);
+const downloads=new Map();
+const counts=new Map();
+export const translationProgress=code=>counts.get(code);
+function updateCount(code,count){
+  counts.set(code,count);
+  globalThis.window?.dispatchEvent(new Event('acs-translation-progress'));
+}
+
+export async function downloadTranslation(code,progress,{quiet=false}={}){
+  const mobile=globalThis.acsMobileLibrary;
+  if((code==='rcv'&&!mobile)||!Object.hasOwn(bibleTranslations,code))return;
+  const active=downloads.get(code);
+  if(active){
+    active.listeners.add(progress);
+    return whileHolding('Bible translation download',()=>active.promise,{quiet});
+  }
+  const state={listeners:new Set([progress])};
+  downloads.set(code,state);
+  state.promise=whileHolding('Bible translation download',async()=>{
+    let done=0;
+    let pending=Array.from({length:66},(_,index)=>index);
+    if(mobile){
+      await translationBook('rcv','books',true);
+      const saved=await mobile.bookRevisions();
+      const {default:revisions}=await import('../bible-book-revisions.js');
+      pending=pending.filter(n=>saved.get('/'+bibleBookPath(code,n))!==revisions[code][n]);
+      done=66-pending.length;
+      updateCount(code,done);
+    }
+    for(let start=0;start<pending.length;start+=3){
+      await Promise.all(pending.slice(start,start+3).map(async book=>{
+        await translationBook(code,book,true);
+        done++;
+        if(mobile)updateCount(code,done);
+        for(const listener of state.listeners)listener(done);
       }));
     }
-  });
+  },{quiet});
+  try{await state.promise;}finally{downloads.delete(code);}
+}
+
+export async function startBibleDownloads(){
+  const mobile=globalThis.acsMobileLibrary;
+  if(!mobile)return;
+  try{
+    const saved=await mobile.bookRevisions();
+    const {default:revisions}=await import('../bible-book-revisions.js');
+    if(saved.get('/assets/rcv/books.json')===revisions.rcv.books){
+      for(const code of Object.keys(bibleTranslations)){
+        if(downloads.has(code))continue;
+        let count=0;
+        for(let n=0;n<66;n++){
+          if(saved.get('/'+bibleBookPath(code,n))===revisions[code][n])count++;
+        }
+        if(count)updateCount(code,count);
+      }
+    }
+  }catch{/* A manual download can retry if device storage is unavailable. */}
+  const resume=()=>{
+    if(navigator.onLine!==false&&translationProgress('rcv')!==66)
+      void downloadTranslation('rcv',()=>{},{quiet:true}).catch(()=>{});
+  };
+  resume();
+  window.addEventListener('online',resume);
 }
 
 async function cachedBible(url){
@@ -66,6 +120,7 @@ export async function fetchJSON(url) {
   const alternate=/^\/?assets\/bible\/([a-z]+)\/(\d{1,2})\.json$/.exec(url);
   if(alternate)return translationBook(alternate[1],Number(alternate[2]));
   const bible=/^\/?assets\/rcv\/(?:books|[0-9]{1,2})\.json$/.test(url);
+  if(bible&&globalThis.acsMobileLibrary)return translationBook('rcv',url.split('/').pop().slice(0,-5));
   if(bible&&globalThis.navigator?.onLine===false){
     const saved=await cachedBible(url);
     if(saved)return saved;

@@ -1,7 +1,7 @@
 import {canonicalGlimmerRoute,readingPlanDestination} from '../item-links.js';
 import {api} from '../api.js';
 import {notificationCategories,teamNotificationCategories,emailOptions} from '../notification-categories.js';
-import {showDialog,bindSearchEnter,addFieldClear,deviceAccountId,esc,heading,icon,initialProfile,linkButton,notice,put} from '../ui.js';
+import {confirmAction,showDialog,bindSearchEnter,addFieldClear,deviceAccountId,esc,heading,icon,initialProfile,linkButton,notice,put} from '../ui.js';
 import {post,errorIn} from './community-common.js';
 import {bindForm,jsonRequest,protectInput} from './forms.js';
 import {defaultQuietHours,maxRevivalLock,morningRevivalWindow} from '../quiet-hours.js';
@@ -46,6 +46,10 @@ export async function offerSignInPushPrompt(){
   try{
     if(sessionStorage.getItem(signInPushKey)!==initialProfile.email.toLowerCase())return;
   }catch{return;}
+  if(globalThis.acsNativePush){
+    sessionStorage.removeItem(signInPushKey);
+    return globalThis.acsNativePush.offer(confirmAction,notice);
+  }
   const supported=window.isSecureContext&&'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
   const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
   const installRequired=ios&&!navigator.standalone&&!matchMedia('(display-mode: standalone)').matches;
@@ -404,6 +408,7 @@ export function renderNotifications(view,part) {
   const refresh=()=>{if(!saving&&!document.hidden&&inbox.isConnected)void loadInbox();};
   window.addEventListener('online',refresh,options);
   document.addEventListener('visibilitychange',refresh,options);
+  window.addEventListener('acs-native-notification',refresh,options);
   navigator.serviceWorker?.addEventListener('message',event=>{
     if(['acs-messages-changed','acs-announcements-changed','acs-notifications-changed'].includes(event.data?.type))refresh();
   },options);
@@ -595,6 +600,7 @@ function renderNotificationSettings(view,part) {
   const status=view.querySelector('[data-push-status]');
   const enable=view.querySelector('[data-enable]');
   const disable=view.querySelector('[data-disable]');
+  if(globalThis.acsNativePush)return globalThis.acsNativePush.settings({enable,disable,status});
   if (!window.isSecureContext) {
     status.textContent='Push requires HTTPS. Open the hosted preview to enable notifications.';
     return;

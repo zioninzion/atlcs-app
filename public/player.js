@@ -51,6 +51,18 @@ export function createPlayer(items, onUpdate) {
   const ordered=()=>Object.entries(history()).filter(([id])=>items.some(item=>item.id===id)).sort((a,b)=>b[1].updated-a[1].updated);
   const label=record=>record.complete?'Finished':record.position>0?'Resume at '+time(record.position):'Started';
   const mediaSession=navigator.mediaSession;
+  const native=globalThis.acsPlayback;
+  native?.listen(({action,seekTime})=>{
+    if(!active||element!==audio)return;
+    if(action==='play')start();
+    if(action==='pause')audio.pause();
+    if(action==='stop')stop();
+    if(action==='seekto'&&Number.isFinite(seekTime))seekTo(seekTime);
+    if(action==='seekforward')seekTo(position()+30);
+    if(action==='seekbackward')seekTo(position()-10);
+  });
+  const syncNative=()=>native?.update(active&&element===audio&&publicRecording(active)?active.title:null,audio);
+  for(const event of ['playing','pause','ended','seeked','ratechange','durationchange'])audio.addEventListener(event,syncNative);
   const storedRate=get('playback-rate',1);
   let rate=rates.includes(storedRate)?storedRate:1;
   let active,element=video,mode,pending=null,touched=false,savedAt=0,visible=false,glimmer=false,restoring=false;
@@ -353,6 +365,7 @@ export function createPlayer(items, onUpdate) {
     }
   }
   function clearSource(){
+    native?.update(null,audio);
     pauseMeasurement();measurement=null;
     sourceVersion++;
     resolving=false;
@@ -408,7 +421,7 @@ export function createPlayer(items, onUpdate) {
       if(sourceVersion!==version)return;
       resolving=false;
       message();
-      element.src=source;
+      element.src=globalThis.acsResourceURL?.(source)??source;
       element.load();
       if(playWhenReady)start();
     }

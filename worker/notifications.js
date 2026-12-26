@@ -1,3 +1,4 @@
+import {deliverNative,pushAvailable} from './native-push.js';
 import {emailNotice} from './notification-email.js';
 import {communityUsersSQL} from './community-membership.js';
 import { encryptPush,validatePushKeys } from './push.js';
@@ -95,7 +96,7 @@ export async function sendPush(env,category,recipientScope,message) {
         .bind(inboxPrefix,message.title,group?'New group message':pushPreview(message.body),storedNoticePath(message.path),Date.now(),...audienceParams).run();
     }
   }
-  if (!env.ACS_PUSH_PRIVATE||!env.ACS_PUSH_PUBLIC) return;
+  if (!pushAvailable(env)) return;
   const unmuted=direct?` AND NOT EXISTS(SELECT 1 FROM direct_notification_preferences muted
     WHERE muted.conversation_id=? AND muted.user_id=s.user_id AND muted.muted=1)`:'';
   const membership=group?`JOIN members m ON m.user_id=s.user_id AND m.group_id=?
@@ -138,6 +139,19 @@ export async function sendPush(env,category,recipientScope,message) {
   }
 }
 async function pushSender(env) {
+  let web;
+  const pending=new Map();
+  return (recipient,message,ttl)=>{
+    if(/^(?:apns(?:-dev)?|fcm):/.test(recipient.endpoint)){
+      const body=message.path?.startsWith('#announcements/')?announcementBannerText(message.body):message.body;
+      return deliverNative(env,recipient,{...message,body},ttl,fetch,pending);
+    }
+    if(!env.ACS_PUSH_PRIVATE||!env.ACS_PUSH_PUBLIC)return;
+    web??=webSender(env);
+    return web.then(send=>send(recipient,message,ttl));
+  };
+}
+async function webSender(env) {
   const stored=env.ACS_PUSH_PRIVATE.trim();
   // Older bindings contain the escaped contents of a JSON string.
   const json=stored.startsWith('{\\"')?JSON.parse('"'+stored+'"'):stored;
@@ -167,7 +181,7 @@ async function pushSender(env) {
   }
 }
 export async function runPushRetries(env,now=Date.now()) {
-  const send=env.ACS_PUSH_PRIVATE&&env.ACS_PUSH_PUBLIC?await pushSender(env):null;
+  const send=pushAvailable(env)?await pushSender(env):null;
   return drainPushRetries(env,send,now);
 }
 // One reminder per RSVP, starting 60 minutes before the event. The inbox row

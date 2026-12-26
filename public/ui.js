@@ -46,6 +46,8 @@ const paths = {
   undo:'<path d="m8 4-5 5 5 5M4 9h10a5 5 0 0 1 0 10h-3"/>',
   redo:'<path d="m16 4 5 5-5 5M20 9H10a5 5 0 0 0 0 10h3"/>',
   history:'<path d="M3 11a9 9 0 1 1 2.6 7M3 4v7h7m2-4v5l4 2"/>',
+  send:'<path d="M12 19V5m-6 6 6-6 6 6"/>',
+  ask:'<path d="M12 3.5 13.9 9a2 2 0 0 0 1.2 1.2l5.4 1.8-5.4 1.8a2 2 0 0 0-1.2 1.2L12 20.5 10.1 15a2 2 0 0 0-1.2-1.2L3.5 12l5.4-1.8A2 2 0 0 0 10.1 9z"/>',
   search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
   zoom:'<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5M7 10h6m-3-3v6"/>',
   zoomOut:'<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5M7 10h6"/>',

@@ -59,6 +59,7 @@ const offlineAccount=account=>deviceAccount===account&&deviceReadUntil>Date.now(
 
 export function configureDeviceStorage(account,policy,availableUntil=Date.now()+86400000,limits,networkUnavailable=false){
   deviceAccount=typeof account==='string'&&/^[a-f0-9-]{36}$/.test(account)?account:null;
+  globalThis.acsMobileLibrary?.configure(deviceAccount);
   deviceReadUntil=availableUntil;
   profileNetworkUnavailable=networkUnavailable;
   attachmentLimits=normalizeAttachmentLimits(limits);
@@ -105,7 +106,7 @@ export async function clearAccountCache(account=deviceAccount){
   const prefix=staffHistoryPrefix(account);
   for(const key of staffHistories.keys())if(key.startsWith(prefix))staffHistories.delete(key);
   try{for(const key of Object.keys(sessionStorage))if(key.startsWith(prefix)||key.startsWith('acs:library-draft:'+account+'/'))sessionStorage.removeItem(key);}catch{}
-  await Promise.allSettled([globalThis.caches?.delete(privateDataPrefix+account),globalThis.caches?.delete('atlcs-library-offline-v1-'+account),removeDeviceAttachments(account)]);
+  await Promise.allSettled([globalThis.acsMobileLibrary?.clear(account),globalThis.caches?.delete(privateDataPrefix+account),globalThis.caches?.delete('atlcs-library-offline-v1-'+account),removeDeviceAttachments(account)]);
 }
 async function invalidateConfirmedAccount(account){
   if(!account||deviceAccount!==account)return;
@@ -396,7 +397,7 @@ export function api(path,init={}) {
     init={...init,headers:accountHeaders(init.headers,account)};
   }
   const accountSensitive=/^auth\/(?:change-password|sign-out-all|export|delete-account|revoke-device)$/.test(path);
-  if(deviceAccount&&(accountSensitive||path==='profile'||paymentProtected||/^account-mfa(?:[/?]|$)/.test(path)||/^auth\/(?:devices|revoke-device)(?:[/?]|$)/.test(path)||/^(?:admin-messages|admin\/messages)(?:[/?]|$)/.test(path)||path.startsWith('inbox/')||path==='push/delivery'||path==='push/reading-plans'||path==='notification-unread'||path==='admin/overview'||/^(?:staff|appointments)(?:[/?]|$)/.test(path))){
+  if(deviceAccount&&(accountSensitive||path==='profile'||paymentProtected||/^account-mfa(?:[/?]|$)/.test(path)||/^auth\/(?:devices|revoke-device)(?:[/?]|$)/.test(path)||/^(?:admin-messages|admin\/messages)(?:[/?]|$)/.test(path)||path.startsWith('inbox/')||path==='push/delivery'||path==='push/native'||path==='push/reading-plans'||path==='notification-unread'||path==='admin/overview'||/^(?:staff|appointments)(?:[/?]|$)/.test(path))){
     init={...init,headers:accountHeaders(init.headers,deviceAccount)};
   }
   if(deviceAccount&&method==='GET'&&globalThis.location&&globalThis.caches){
@@ -411,9 +412,11 @@ export function api(path,init={}) {
   }
   const readOnly=['GET','HEAD'].includes(method);
   // Document edits have their own synchronization, including cursor-only writes.
-  const staffWrite=!readOnly&&!/^staff\/library\/[a-f0-9-]+\?presence=1$/.test(path)&&/^(staff|events)(?:[/?]|$)/.test(path)&&!/^staff\/coord\/projects\/[^/]+\/documents(?:\?|$)/.test(path);
+  // Ask only reads, but it can take a minute or two to answer.
+  const asking=path==='staff/ask';
+  const staffWrite=!readOnly&&!asking&&!/^staff\/library\/[a-f0-9-]+\?presence=1$/.test(path)&&/^(staff|events)(?:[/?]|$)/.test(path)&&!/^staff\/coord\/projects\/[^/]+\/documents(?:\?|$)/.test(path);
   const send=()=>{
-    const request=requestJSON('/api/'+path,{...init,cache:'no-store'},readOnly?15000:30000);
+    const request=requestJSON('/api/'+path,{...init,cache:'no-store'},readOnly?15000:asking?125000:30000);
     if(!staffWrite)return request;
     staffWrites++;staffWriteVersion++;
     return request.finally(()=>{staffWrites--;});

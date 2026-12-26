@@ -94,6 +94,8 @@ function fixture({beforeDayMigration=false}={}){
     if(i>0&&i<4)db.prepare('INSERT INTO account_roles VALUES (?,?)').run(id,i===1?'staff_coach':'staff');
     return [name,{id,token}];
   }));
+  // Long-standing staff, so every fixture week counts for them.
+  db.exec('UPDATE members SET joined=0');
   const env={DB:adapter,ACS_SESSION_SECRET:'test-only'};
   const request=(person,path,method='GET',body,patch={})=>worker.fetch(new Request('https://example.test/api/staff/'+path,{
     method,headers:{...(person?{cookie:'acs_account='+accounts[person].token}:{}),...(body?{'content-type':'application/json'}:{})},
@@ -126,6 +128,44 @@ test('timesheet reminders use the due minute, respect submission and delivery ch
     for(const time of [deadline,deadline+1,deadline+3600000])await queueOverdueEmails(env.DB,time);
     const queued=db.prepare("SELECT user_id,path FROM notification_emails WHERE category='overdue'").all();
     assert.deepEqual(queued.map(row=>[row.user_id,row.path]),[[accounts.coach.id,'#team/sheet/week/1']]);
+  }finally{db.close();}
+});
+test('weeks that ended before someone joined the staff are not overdue and send no reminders',async()=>{
+  const {db,accounts,env}=fixture();
+  try{
+    const {addDays,startedBy,weekEnd}=await import('../public/staff-calc.js');
+    const schedule={...term,weeks:3,due_weekday:1,due_minute:1439},coach=accounts.coach.id;
+    // 4 AM in Atlanta, on both sides of the March clock change.
+    assert.equal(new Date(weekEnd({...schedule,start_date:'2026-02-22'},1)).toISOString(),'2026-03-01T09:00:00.000Z');
+    assert.equal(new Date(weekEnd({...schedule,start_date:'2026-03-01'},1)).toISOString(),'2026-03-08T08:00:00.000Z');
+    assert.deepEqual([undefined,null,0,weekEnd(schedule,1)-1,weekEnd(schedule,1)].map(time=>startedBy(schedule,1,time)),[true,true,true,true,false]);
+    db.prepare("INSERT INTO staff_terms(id,name,start_date,weeks,due_weekday,due_minute,active,revision,updated_at,updated_by) VALUES(?,'Spring',?,3,1,1439,1,1,1,?)")
+      .run(term.id,term.start_date,accounts.admin.id);
+    for(const week of [1,2,3]){
+      db.prepare('INSERT INTO staff_weeks(user_id,term_id,week,revision) VALUES(?,?,?,1)').run(coach,term.id,week);
+      db.prepare(`INSERT INTO staff_entries(id,user_id,term_id,week,date,start_minute,end_minute,category_id,title,note,status,source,revision,updated_at)
+        VALUES(?,?,?,?,?,300,360,'a','Activity','','planned','template',1,1)`).run(randomUUID(),coach,term.id,week,addDays(term.start_date,(week-1)*7));
+    }
+    db.prepare("INSERT INTO email_preferences VALUES(?,'overdue',1)").run(coach);
+    const joined=time=>db.prepare('UPDATE members SET joined=? WHERE user_id=?').run(time,coach);
+    const emails=async week=>{
+      db.exec("DELETE FROM notification_claims;DELETE FROM notification_emails");
+      await queueOverdueEmails(env.DB,due(schedule,week)+1);
+      return db.prepare("SELECT path FROM notification_emails WHERE category='overdue'").all().map(row=>row.path);
+    };
+    joined(weekEnd(schedule,1));
+    assert.deepEqual(await emails(1),[]);
+    assert.deepEqual(await emails(2),['#team/sheet/week/2']);
+    joined(weekEnd(schedule,1)-1);
+    assert.deepEqual(await emails(2),['#team/sheet/week/1']);
+    const reminded=async()=>{
+      db.exec('DELETE FROM notification_claims');
+      await runTimesheetReminders(env,due(schedule,1)-60000);
+      return db.prepare('SELECT user_id FROM notification_claims').all().some(row=>row.user_id===coach);
+    };
+    assert.equal(await reminded(),true);
+    joined(weekEnd(schedule,1)+3600000);
+    assert.equal(await reminded(),false);
   }finally{db.close();}
 });
 async function expect(response,status=200){
@@ -893,7 +933,7 @@ test('appointment invitations survive edits, accept only once and expose only re
 test('Today and event logging reuse published occurrences and revision-checked staff entries',async()=>{
   const {db,accounts,request}=fixture();
   const now=Date.now();
-  const {staffDay,weekday,addDays,eventSlot,weekOfDate}=await import('../public/staff-calc.js');
+  const {staffDay,weekday,addDays,eventSlot,weekEnd,weekOfDate}=await import('../public/staff-calc.js');
   const date=staffDay(now).date;
   const active={...term,start_date:addDays(date,-weekday(date)-14),weeks:10};
   try{
@@ -942,6 +982,13 @@ test('Today and event logging reuse published occurrences and revision-checked s
     const today=await expect(request('staff','today?days=14'));
     assert.equal(today.entries.some(item=>item.id===todayEntry.id),true);
     assert.deepEqual(today.overdue,[1]);
+    const joined=time=>db.prepare('UPDATE members SET joined=? WHERE user_id=?').run(time,accounts.staff.id);
+    for(const [time,weeks] of [[weekEnd(active,1)-1,[1]],[weekEnd(active,1),[]]]){
+      joined(time);
+      assert.deepEqual((await expect(request('staff','today'))).overdue,weeks);
+      assert.equal((await expect(request('staff','me'))).started,time);
+    }
+    joined(0);
     assert.equal(today.events.length,5);
     assert.equal(today.events.some(event=>event.id===events[0].id||event.id===events[1].id),false);
     assert.equal(today.students.some(person=>person.id===student.id),false);

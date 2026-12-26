@@ -60,6 +60,10 @@ export function due(term,week){
   if(civilDay(clock).minute!==term.due_minute) clock+=3600000;
   return clock+59999;
 }
+// The staff week ends at 4 AM Atlanta time on the following Lord's Day.
+export const weekEnd=(term,week)=>due({...term,due_weekday:0,due_minute:240},week)-59999;
+// Weeks that ended before someone joined the staff are never overdue. Without a start time, every week counts.
+export const startedBy=(term,week,started)=>(started??0)<weekEnd(term,week);
 export const dueLabel=(term,week,zone=staffZone)=>new Intl.DateTimeFormat('en-US',{
   timeZone:zone,month:'short',day:'numeric',hour:'numeric',minute:'2-digit'
 }).format(due(term,week));

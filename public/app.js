@@ -67,9 +67,9 @@ announcementBadge.className='header-unread';announcementBadge.hidden=true;
 announcementLink.append(announcementBadge);
 let deviceBadgeCount;
 function syncDeviceBadge(total) {
-  if (!Number.isSafeInteger(total)||total<0||typeof navigator.setAppBadge!=='function'||deviceBadgeCount===total)return;
+  if (!Number.isSafeInteger(total)||total<0||(!globalThis.acsNativePush&&typeof navigator.setAppBadge!=='function')||deviceBadgeCount===total)return;
   deviceBadgeCount=total;
-  Promise.resolve().then(()=>total===0&&typeof navigator.clearAppBadge==='function'?navigator.clearAppBadge():navigator.setAppBadge(total)).catch(()=>{if(deviceBadgeCount===total)deviceBadgeCount=undefined;});
+  Promise.resolve().then(()=>globalThis.acsNativePush?globalThis.acsNativePush.badge(total):total===0&&typeof navigator.clearAppBadge==='function'?navigator.clearAppBadge():navigator.setAppBadge(total)).catch(()=>{if(deviceBadgeCount===total)deviceBadgeCount=undefined;});
 }
 function refreshMessageBadge(force=false,changed=false) {
   if(changed)unreadGeneration++;
@@ -94,6 +94,10 @@ function refreshMessageBadge(force=false,changed=false) {
     if ([401,403].includes(error.status)) {unreadInterval=120000;unreadSample=undefined;syncDeviceBadge(0);announcementBadge.hidden=true;announcementLink.setAttribute('aria-label','Notifications');messageBadge.hidden=true;messageLink.setAttribute('aria-label','Messages');}
   }).finally(()=>{unreadRequest=null;if(unreadAgain){unreadAgain=false;refreshMessageBadge(true);}});
 }
+window.addEventListener('acs-native-notification',()=>{deviceBadgeCount=undefined;refreshMessageBadge(true,true);});
+window.addEventListener('acs-native-open',event=>{
+  if(typeof event.detail==='string'&&event.detail.startsWith('#'))void navigate({destination:event.detail,focus:true});
+});
 window.addEventListener('acs-messages-read',()=>refreshMessageBadge(true,true));
 window.addEventListener('acs-announcements-read',()=>refreshMessageBadge(true,true));
 window.addEventListener('online',()=>refreshMessageBadge(true,true));

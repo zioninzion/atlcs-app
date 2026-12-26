@@ -1,7 +1,11 @@
-import {due,dueLabel,staffDay,weekOfDate} from '../public/staff-calc.js';
+import {due,dueLabel,staffDay,weekEnd,weekOfDate} from '../public/staff-calc.js';
 import {sendPush} from './notifications.js';
 import {inboxChoice} from './notification-delivery.js';
 import {staffRoleKeys} from './roles.js';
+
+// The staff chat follows the staff roster, so its join time is when someone's staff access began.
+export const staffStartedSql=user=>`COALESCE((SELECT m.joined FROM members m
+  WHERE m.group_id='68c7a63d-91c0-407e-9492-49ad9fcb236a' AND m.user_id=${user}),0)`;
 
 // Select recipients immediately after the guarded mutation. A SELECT preserves SQLite's changes() for the inbox insert.
 export async function staffNoticeWrite(db,writes,notify,category,title,actor,message,path,audience,args,resultIndex=writes.length-1){
@@ -37,7 +41,8 @@ export async function runTimesheetReminders(env,now=Date.now()){
         JOIN staff_terms t ON t.id=? AND t.active=1 AND t.revision=?
         LEFT JOIN staff_weeks w ON w.user_id=r.user_id AND w.term_id=t.id AND w.week=?
         WHERE r.role IN (?,?,?) AND w.submitted_at IS NULL AND COALESCE(w.counted,1)=1
-        RETURNING id,user_id`).bind(prefix,now,nonce,term.id,term.revision,week,...staffRoleKeys),
+        AND ${staffStartedSql('r.user_id')}<?
+        RETURNING id,user_id`).bind(prefix,now,nonce,term.id,term.revision,week,...staffRoleKeys,weekEnd(term,week)),
       db.prepare(`INSERT OR IGNORE INTO notification_inbox(id,user_id,title,body,path,created)
         SELECT id,user_id,?,?,?,? FROM notification_claims c WHERE c.id GLOB ? AND c.nonce=?
         AND ${inboxChoice(category,'c.user_id')} RETURNING id`).bind(title,body,path,now,prefix+'*',nonce)
@@ -59,6 +64,9 @@ export async function queueOverdueEmails(db,now){
   let lastDue=Math.min(period,term.weeks);
   while(lastDue>0&&due(term,lastDue)>=now)lastDue--;
   if(lastDue<1)return;
+  // Indexed by week number.
+  const ends=JSON.stringify(Array.from({length:lastDue+1},(_,week)=>week?weekEnd(term,week):0));
+  const started=`${staffStartedSql('w.user_id')}<json_extract(?,'$['||w.week||']')`;
   const nonce=crypto.randomUUID(),prefix='overdue:'+term.id+':'+period+':';
   await db.batch([
     db.prepare(`INSERT OR IGNORE INTO notification_claims(id,created,user_id,nonce)
@@ -67,12 +75,14 @@ export async function queueOverdueEmails(db,now){
       AND p.category='overdue' AND p.enabled=1
       AND EXISTS(SELECT 1 FROM application_roles r WHERE r.user_id=w.user_id AND r.role IN (?,?,?))
       AND EXISTS(SELECT 1 FROM staff_schedule_entries e WHERE e.term_id=w.term_id AND e.user_id=w.user_id AND e.week=w.week)
-      GROUP BY w.user_id`).bind(prefix,now,nonce,term.id,lastDue,...staffRoleKeys),
+      AND ${started}
+      GROUP BY w.user_id`).bind(prefix,now,nonce,term.id,lastDue,...staffRoleKeys,ends),
     db.prepare(`INSERT INTO notification_emails(id,user_id,category,subject,body,path)
       SELECT c.id,c.user_id,'overdue','ACS timesheet overdue','Please review and submit your week '||MIN(w.week)||' timesheet.',
         '#team/sheet/week/'||MIN(w.week) FROM notification_claims c JOIN staff_weeks w USING(user_id)
       WHERE c.nonce=? AND w.term_id=? AND w.week<=? AND w.counted=1 AND w.submitted_at IS NULL
       AND EXISTS(SELECT 1 FROM staff_schedule_entries e WHERE e.term_id=w.term_id AND e.user_id=w.user_id AND e.week=w.week)
-      GROUP BY c.id`).bind(nonce,term.id,lastDue)
+      AND ${started}
+      GROUP BY c.id`).bind(nonce,term.id,lastDue,ends)
   ]);
 }

@@ -1,9 +1,10 @@
 import {mountTeamHistory,forgetTeamHistory,sameBlock,changesBetween} from './team-history.js';
 import {teamHref} from '../team-routes.js';
+import {mountAsk} from './staff-ask.js';
 import {detectedZone,timesheetClock} from './timesheet-zone.js';
 import {api,staffDeviceAccount,staffDeviceData,staffEditHistory} from '../api.js';
 import {keyboardShortcutsEnabled,esc,empty,heading,icon,iconButton,shareLinkButton,linkButton,confirmAction,showDialog} from '../ui.js';
-import {staffZone,appointmentCategoryId,addDays,clock,currentWeek,days,due,dueLabel,goals,hours,sortActivityResults,staffDay,staffDayParts,staffDragOffset,overlap,std,totals,weekday,weekOfDate,weekStart} from '../staff-calc.js';
+import {staffZone,appointmentCategoryId,addDays,clock,currentWeek,days,due,dueLabel,goals,hours,sortActivityResults,staffDay,staffDayParts,startedBy,staffDragOffset,overlap,std,totals,weekday,weekOfDate,weekStart} from '../staff-calc.js';
 import {jsonRequest,protectInput} from './forms.js';
 import {alignTimeLabels,bindGrid,grid,gridViewport,previewGridEdit,updateBlockLabels} from './staff-grid.js';
 import {bindCharts,hoursTable,minimumLabel,personalCsv,reportDialog,summaryView,teamPrint,teamView,weeklyReport} from './staff-reports.js';
@@ -297,7 +298,7 @@ export async function renderStaff(host,part,label='Team'){
   const launchSheet=(user,n=week)=>staffSheetRoute(user,term.id,n);
   const rememberCategory=id=>{preferredCategory=id;savePref('category:'+me.user,id);};
   const statusNode=()=>content.querySelector('[data-save-status]');
-  const overdue=()=>rows.filter(row=>(screen!=='week'||row.week!==week)&&row.counted&&row.entries.length&&!row.submitted_at&&Date.now()>due(term,row.week))
+  const overdue=()=>rows.filter(row=>(screen!=='week'||row.week!==week)&&row.counted&&row.entries.length&&!row.submitted_at&&Date.now()>due(term,row.week)&&startedBy(term,row.week,me.started))
     .sort((a,b)=>a.week-b.week);
   const inform=(message,error=false)=>{
     status=message;failed=error;
@@ -2892,14 +2893,18 @@ export async function renderStaff(host,part,label='Team'){
   },30000);
   life.signal.addEventListener('abort',()=>{clearInterval(refreshTimer);clearTimeout(historyTimer);},{once:true});
   await load();
-  if(active()&&me&&!offline&&['today','todo','events','students','coor'].includes(screen)){
-    mountTeamHistory(host,{active,signal:life.signal,part,refresh:async()=>{
+  if(active()&&me&&!offline){
+    // The Sheet's own watcher picks up saved changes; the other pages are drawn again.
+    const redrawn=['today','todo','events','students','coor'].includes(screen);
+    const refresh=async()=>{
       const top=page?.scrollTop;
       life.abort();
       delete session.studentList;
       await renderStaff(host,part,label);
       if(page&&top!=null&&host.isConnected)page.scrollTop=top;
-    }});
+    };
+    if(redrawn)mountTeamHistory(host,{active,signal:life.signal,part,refresh});
+    mountAsk({active,signal:life.signal,user:me.user,refresh:redrawn?refresh:null});
   }
   if(screen==='today'&&item==='team'||!['today','events','students','todo','coor'].includes(screen)){
     watchStaff(content,{active,signal:life.signal,ready:()=>!loading&&!offline&&!busy&&!syncBusy&&!quickDirty()&&!noteBase&&!noteSave},async canApply=>{
