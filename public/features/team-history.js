@@ -7,6 +7,8 @@ import {internalTeamPart} from '../team-routes.js';
 let history;
 // Marks a change the page already shows, so replay skips its full refresh.
 const local=Symbol('shown');
+// The description names a change briefly, then gets out of the way; the buttons stay.
+const NOTE_MS=5000;
 const changed=()=>window.dispatchEvent(new Event('acs-team-history'));
 export function forgetTeamHistory(){history=null;}
 // Each tab keeps its own Undo and Redo, so undoing on My day never reaches back into a Library change.
@@ -24,7 +26,7 @@ export function historyTab(part){
 function current(tab=historyTab(location.hash)){
   const account=staffDeviceAccount();
   if(history?.account!==account)history={account,tabs:new Map()};
-  if(!history.tabs.has(tab))history.tabs.set(tab,{undo:[],redo:[],busy:false,error:''});
+  if(!history.tabs.has(tab))history.tabs.set(tab,{undo:[],redo:[],busy:false,error:'',noteUntil:0});
   return history.tabs.get(tab);
 }
 const live=(state,tab)=>history?.tabs.get(tab)===state;
@@ -35,6 +37,7 @@ function record(user,description,before,after,apply){
   if(state.undo.length>60)state.undo.shift();
   state.redo.length=0;
   state.error='';
+  state.noteUntil=Date.now()+NOTE_MS;
   changed();
 }
 
@@ -101,6 +104,16 @@ export function mountTeamHistory(host,{active,signal,refresh,part=location.hash}
   dock.setAttribute('aria-label','Team edit history');
   host.append(dock);
   const state=current(tab);
+  let noteTimer;
+  signal?.addEventListener('abort',()=>clearTimeout(noteTimer),{once:true});
+  // Errors stay until the next action, since they need a decision.
+  function fadeNote(){
+    clearTimeout(noteTimer);
+    const note=dock.querySelector('.staff-history-note'),left=state.noteUntil-Date.now();
+    if(!note)return;
+    note.hidden=!state.error&&left<=0;
+    if(!state.error&&left>0)noteTimer=setTimeout(fadeNote,left);
+  }
   function draw(){
     if(!active()||!live(state,tab))return;
     const undo=state.undo.at(-1),redo=state.redo.at(-1);
@@ -110,6 +123,7 @@ export function mountTeamHistory(host,{active,signal,refresh,part=location.hash}
       undo?'Undo · '+esc(undo.description):'',redo?'Redo · '+esc(redo.description):''
     ].filter(Boolean).join('<br>')}</div><div class="staff-history">
     ${action('Undo',undo)}${action('Redo',redo)}${state.error?'<button class="button outline" data-history="Skip">Skip</button>':''}</div>`;
+    fadeNote();
   }
   async function replay(redo,skip=false){
     if(!active()||!live(state,tab)||state.busy)return;
@@ -127,6 +141,7 @@ export function mountTeamHistory(host,{active,signal,refresh,part=location.hash}
       const shown=revisions[local]===true;delete revisions[local];
       if(source.at(-1)!==change){state.undo=[];state.redo=[];}
       else advanceHistory(source,destination,redo,revisions);
+      state.noteUntil=Date.now()+NOTE_MS;
       window.dispatchEvent(new Event('acs-todos-changed'));
       if(!shown&&active()&&!hasUnsavedInput(host)&&!document.querySelector('dialog[open]'))await refresh();
     }catch(error){

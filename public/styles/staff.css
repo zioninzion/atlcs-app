@@ -146,6 +146,8 @@ html[data-keyboard-open]:not([data-keyboard-modal]) .staff-dock{
   bottom:calc(var(--keyboard-inset,0px) + var(--acs-content-bottom,0px) + 8px)
 }
 .staff-dock>*{pointer-events:auto}
+/* Never cover the field being typed in. Sheet keeps its buttons, which also step through an activity draft. */
+html[data-keyboard-open] :is(.team-history,.staff-dock .staff-history-note){display:none}
 .staff-dock.staff-add-dock{left:max(12px,env(safe-area-inset-left));right:auto}
 .staff-history,.staff-add-control{display:flex;align-items:center;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--panel);box-shadow:0 2px 8px #0002}
 :is(.staff-history,.staff-add-control) .icon-button{width:44px;height:44px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--ink)}
