@@ -415,7 +415,6 @@ kbd{display:inline-block;padding:1px 5px;border:1px solid var(--line);border-rad
 .album-faces-more{background:var(--surface-muted);color:var(--text)}
 @media(min-width:650px){.album-hero-cover{width:128px;height:128px;border-radius:20px}}
 .album-toolbar-end{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;margin-left:auto;min-width:0}
-@media(max-width:480px){.album-select-toggle{min-width:44px;padding-inline:10px}.album-select-toggle span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
 .album-sort{position:relative;display:flex;align-items:center}
 .album-sort svg{position:absolute;left:10px;width:16px;height:16px;pointer-events:none;color:var(--muted)}
 .album-sort select{-webkit-appearance:none;appearance:none;min-height:36px;padding:4px 30px 4px 32px;border:1px solid var(--line);border-radius:999px;color:var(--ink);font:inherit;font-size:.86rem;font-weight:600;line-height:1.2;cursor:pointer;

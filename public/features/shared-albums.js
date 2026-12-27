@@ -390,7 +390,7 @@ function albumPage(view,id,startItem){
         '<option value="'+value+'"'+(value===sort?' selected':'')+'>'+label+'</option>').join('')+'</select></label><div class="album-density" role="group" aria-label="Tile size">'+iconButton('gridLarge','Larger tiles',{attributes:'data-density="-1"'})+iconButton('gridSmall','Smaller tiles',{attributes:'data-density="1"'})+
         '<button type="button" class="icon-button" data-layout-toggle aria-pressed="'+(layout==='square')+'" aria-label="Square tiles" title="Square tiles">'+icon('square')+'</button></div>'+
       '<button type="button" class="button outline album-select-toggle" data-select aria-pressed="false">'+icon('check')+'<span>Select</span></button></div></div>'+
-      '<div class="album-selection" data-selection hidden><span data-selected-count>0 selected</span>'+(photoLibrary()?'<button type="button" class="button primary album-save-photos" data-save-selected>'+icon('download')+'<span>Save to Photos</span></button>':'')+'<button type="button" class="button outline" data-download-selected>'+icon('download')+(photoLibrary()?'Files':'Download')+'</button>'+
+      '<div class="album-selection" data-selection hidden><span data-selected-count>0 selected</span><button type="button" class="button outline" data-select-all>'+icon('check')+'<span>Select all</span></button>'+(photoLibrary()?'<button type="button" class="button primary album-save-photos" data-save-selected>'+icon('download')+'<span>Save to Photos</span></button>':'')+'<button type="button" class="button outline" data-download-selected>'+icon('download')+(photoLibrary()?'Files':'Download')+'</button>'+
       (album.canManage?'<button type="button" class="button outline" data-cover-selected>'+icon('photo')+'Use as cover</button>':'')+
       '<button type="button" class="button outline danger" data-remove-selected>'+icon('trash')+'Remove</button></div>'+
       '<p class="muted gallery-status" role="status" data-status></p><div class="album-days" data-grid data-density="'+density+'" data-layout="'+layout+'"></div><button class="button outline gallery-more" type="button" data-more hidden>Load more</button>';
@@ -429,6 +429,7 @@ function albumPage(view,id,startItem){
       moreObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&next!==null&&!controller?.loading)void load(false);},{rootMargin:'700px'});
       moreObserver.observe(view.querySelector('[data-more]'));
     }
+    view.querySelector('[data-select-all]').onclick=()=>{void selectAll();};
     view.querySelector('[data-download-selected]').onclick=downloadSelected;
     view.querySelector('[data-save-selected]')?.addEventListener('click',()=>{void saveSelected();});
     view.querySelector('[data-remove-selected]').onclick=removeSelected;
@@ -709,7 +710,9 @@ function albumPage(view,id,startItem){
   function removeTile(removed){
     const article=view.querySelector('.album-tile[data-item="'+removed.id+'"]');
     const day=article?.closest('.album-day');
-    article?.remove();items.delete(removed.id);selected.delete(removed.id);
+    article?.remove();selected.delete(removed.id);
+    // Later pages move up by one, so the next page starts one earlier and nothing is skipped.
+    if(items.delete(removed.id)&&next!==null)next=Math.max(0,next-1);
     if(day&&!day.querySelector('.album-tile'))day.remove();
     countDays();drawCover();
     if(album.counts){album.counts[removed.mime.startsWith('video/')?'videos':'photos']--;album.counts.total--;drawMeta();}
@@ -812,7 +815,7 @@ function albumPage(view,id,startItem){
     const active=controller=new AbortController();
     active.loading=true;
     const status=view.querySelector('[data-status]'),more=view.querySelector('[data-more]');
-    if(reset){next=null;items.clear();selected.clear();syncSelection();thumbnailObserver?.disconnect();view.querySelector('[data-grid]')?.replaceChildren();}
+    if(reset){next=null;allRun=null;items.clear();selected.clear();syncSelection();thumbnailObserver?.disconnect();view.querySelector('[data-grid]')?.replaceChildren();}
     if(status){status.classList.remove('gallery-empty');status.textContent=reset?'Loading…':'';}
     if(more)more.disabled=true;
     try{
@@ -827,7 +830,7 @@ function albumPage(view,id,startItem){
       }
       for(const item of data.items)tile(item);
       next=data.next;
-      countDays();drawCover();viewer?.itemsChanged?.();
+      syncSelection();drawCover();viewer?.itemsChanged?.();
       const statusNow=view.querySelector('[data-status]'),moreNow=view.querySelector('[data-more]');
       moreNow.hidden=next===null;moreNow.disabled=false;
       statusNow.textContent=items.size?'':type==='all'?(album.canUpload?'No photos or videos yet. Add the first ones.':'No photos or videos yet.'):(person?'No photos or videos with this person yet.':'Nothing to show here.');
@@ -915,7 +918,7 @@ function albumPage(view,id,startItem){
   // A finished upload shows in the album page that is open now.
   S.added=item=>{
     if(!person&&(type==='all'||type==='mine'||item.mime.startsWith(type+'/'))){
-      tile(item,{place:true});countDays();drawCover();viewer?.itemsChanged?.();
+      tile(item,{place:true});syncSelection();drawCover();viewer?.itemsChanged?.();
       const status=view.querySelector('[data-status]');if(status){status.textContent='';status.classList.remove('gallery-empty');}
     }
     if(album.counts){album.counts[item.mime.startsWith('video/')?'videos':'photos']++;drawMeta();}
@@ -965,20 +968,23 @@ function albumPage(view,id,startItem){
     countDays();
     const chosen=[...selected].map(i=>items.get(i)).filter(Boolean);
     bar.querySelector('[data-download-selected]').disabled=!chosen.length;
+    const every=bar.querySelector('[data-select-all]');
+    every.disabled=Boolean(allRun)||!items.size;
+    every.querySelector('span').textContent=allRun?'Loading '+items.size+'…':everySelected()?'Clear all':'Select all';
     const save=bar.querySelector('[data-save-selected]');
     if(save){
-      const key=chosen.map(i=>i.id).sort().join();
-      if(prepared&&prepared.key!==key){prepared.abort.abort();prepared=null;}
+      if(prepared&&prepared.key!==selectionKey())endSave();
+      const group=prepared?.total>1?' ('+prepared.number+' of '+prepared.total+')':'';
       save.disabled=!chosen.length||Boolean(prepared&&!prepared.files);
       save.classList.toggle('is-ready',Boolean(prepared?.files));
-      save.querySelector('span').textContent=prepared?.files?'Tap to save '+prepared.files.length+' to Photos':prepared?'Preparing '+prepared.done+' of '+chosen.length+'…':'Save to Photos';
+      save.querySelector('span').textContent=(prepared?.files?'Tap to save '+prepared.files.length+' to Photos':prepared?'Preparing '+prepared.done+' of '+prepared.batch.length+'…':'Save to Photos')+group;
     }
     bar.querySelector('[data-remove-selected]').disabled=!chosen.some(i=>i.canRemove);
     const cover=bar.querySelector('[data-cover-selected]');
     if(cover)cover.disabled=chosen.length!==1||!(chosen[0].thumb||chosen[0].mime.startsWith('image/'));
   }
   function setSelecting(value){
-    selecting=value;
+    selecting=value;allRun=null;
     const toggle=view.querySelector('[data-select]');
     toggle.setAttribute('aria-pressed',String(value));
     toggle.querySelector('span').textContent=value?'Done':'Select';
@@ -993,43 +999,117 @@ function albumPage(view,id,startItem){
     else{selected.add(itemId);article.setAttribute('aria-selected','true');}
     syncSelection();
   }
-  // Saving several to Photos: the first tap fetches them, the second opens one share sheet for all.
-  let prepared=null;
-  async function saveSelected(){
-    const chosen=[...selected].map(i=>items.get(i)).filter(Boolean);
-    if(!chosen.length)return;
-    if(prepared?.files){
-      const files=prepared.files;
-      prepared=null;syncSelection();
-      const result=await shareFiles(files);
-      if(result==='failed')notice('The share sheet could not open. Try again, or use Files.');
-      return;
+  // Select all covers everything the current filter shows, so pages that have not loaded yet are loaded first.
+  let allRun=null;
+  const everySelected=()=>next===null&&items.size>0&&selected.size===items.size;
+  async function selectAll(){
+    if(allRun)return;
+    const mark=on=>{
+      for(const t of view.querySelectorAll('.album-tile')){
+        if(on){selected.add(t.dataset.item);t.setAttribute('aria-selected','true');}
+        else{selected.delete(t.dataset.item);t.removeAttribute('aria-selected');}
+      }
+      syncSelection();
+    };
+    if(everySelected()){mark(false);return;}
+    const run=allRun={};
+    syncSelection();
+    while(next!==null){
+      const from=next;
+      await load(false);
+      // Done, another filter or leaving the page stops it.
+      if(allRun!==run||!view.isConnected)return;
+      if(next===from){allRun=null;syncSelection();notice('The whole album could not be loaded. Try again.');return;}
+      syncSelection();
     }
-    if(prepared)return;
-    const total=chosen.reduce((sum,i)=>sum+i.size,0);
-    if(chosen.length>50||total>shareLimit){notice('Choose up to 50 items and '+sizeLabel(shareLimit)+' at a time to save to Photos. These come to '+sizeLabel(total)+'.');return;}
-    const job={key:chosen.map(i=>i.id).sort().join(),abort:new AbortController(),done:0,files:null};
-    prepared=job;syncSelection();
-    const release=holdWork('Save to Photos download');
+    allRun=null;mark(true);
+  }
+  // Saving several to Photos: a tap fetches up to 50 items or 400 MB, and the next tap opens one share sheet for them.
+  // A larger selection goes in groups: each saved group is deselected and the next is fetched, so what is still
+  // selected is what is left to save.
+  let prepared=null;
+  const unsharable=new Set();
+  const selectionKey=()=>[...selected].sort().join();
+  const savable=()=>[...selected].map(i=>items.get(i)).filter(i=>i&&i.size<=shareLimit&&!unsharable.has(i.id));
+  function saveGroups(list){
+    const groups=[];
+    let size=0;
+    for(const item of list){
+      if(!groups.length||groups.at(-1).length===50||size+item.size>shareLimit){groups.push([]);size=0;}
+      groups.at(-1).push(item);size+=item.size;
+    }
+    return groups;
+  }
+  function endSave(){
+    const job=prepared;
+    prepared=null;
+    if(job){job.abort.abort();clearInterval(job.watch);job.release();}
+  }
+  async function saveSelected(){
+    if(prepared){if(prepared.files)await sharePrepared(prepared);return;}
+    if(!selected.size)return;
+    const groups=saveGroups(savable()),left=selected.size-savable().length;
+    if(!groups.length){notice('These cannot go to Photos from here. Use Files instead.');return;}
+    if(groups.length>1||left)notice((groups.length>1?'These will save in '+groups.length+' groups, with a tap for each. ':'')+
+      (left?left+(left===1?' item':' items')+' cannot go to Photos from here. Use Files for '+(left===1?'it.':'them.'):''));
+    await prepareGroup(groups,1);
+  }
+  async function sharePrepared(job){
+    if(job.sharing)return;
+    job.sharing=true;
+    const result=await shareFiles(job.files);
+    job.sharing=false;
+    if(prepared!==job)return;
+    // Closing the share sheet keeps the files ready for another tap.
+    if(result==='failed')notice('The share sheet could not open. Try again, or use Files.');
+    if(result!=='shared')return;
+    endSave();
+    if(job.total>1){
+      for(const item of job.batch){
+        selected.delete(item.id);
+        view.querySelector('.album-tile[data-item="'+item.id+'"]')?.removeAttribute('aria-selected');
+      }
+      const groups=saveGroups(savable());
+      if(groups.length){await prepareGroup(groups,job.number+1);return;}
+      notice(selected.size?'That was the last group. What is still selected cannot go to Photos from here. Use Files instead.':'That was the last group.');
+    }
+    syncSelection();
+  }
+  async function prepareGroup(groups,number){
+    const batch=groups[0];
+    // The hold keeps an automatic update from losing the place between groups; leaving the page ends it.
+    const job=prepared={key:selectionKey(),batch,number,total:number-1+groups.length,abort:new AbortController(),done:0,files:null,
+      release:holdWork('Save to Photos download',{quiet:number-1+groups.length>1}),watch:setInterval(()=>{if(!view.isConnected&&prepared===job)endSave();},2000)};
+    syncSelection();
     try{
-      const files=new Array(chosen.length);
-      let next=0;
+      const files=new Array(batch.length);
+      let at=0;
       // Two at a time keeps memory and the connection reasonable.
       await Promise.all([0,1].map(async()=>{
-        while(next<chosen.length){
-          const at=next++,entry=chosen[at];
-          files[at]=await fetchFile(itemURL(album.id,entry.id),entry.name,entry.mime,{signal:job.abort.signal});
+        while(at<batch.length){
+          const index=at++,entry=batch[index];
+          files[index]=await fetchFile(itemURL(album.id,entry.id),entry.name,entry.mime,{signal:job.abort.signal});
           job.done++;if(prepared===job)syncSelection();
         }
       }));
       if(prepared!==job)return;
-      const usable=files.filter(file=>canShareFiles([file]));
-      if(!usable.length){prepared=null;syncSelection();notice('Photos cannot take these files. Use Files instead.');return;}
-      if(usable.length<files.length)notice((files.length-usable.length)+' of these cannot go to Photos and were left out.');
-      job.files=usable;syncSelection();
+      const usable=files.map(file=>canShareFiles([file]));
+      batch.forEach((item,index)=>{if(!usable[index])unsharable.add(item.id);});
+      const refused=usable.filter(ok=>!ok).length;
+      if(refused)notice(refused+' of these cannot go to Photos and '+(refused===1?'was':'were')+' left out. Use Files instead.');
+      if(refused===batch.length){
+        endSave();
+        const rest=saveGroups(savable());
+        if(rest.length)await prepareGroup(rest,number);else syncSelection();
+        return;
+      }
+      job.batch=batch.filter((item,index)=>usable[index]);
+      job.files=files.filter((file,index)=>usable[index]);
+      if(job.total===1)job.release();
+      syncSelection();
     }catch{
-      if(prepared===job){prepared=null;syncSelection();notice('Some files could not be loaded. Try again.');}
-    }finally{release();}
+      if(prepared===job){endSave();syncSelection();notice('Some files could not be loaded. Try again.');}
+    }
   }
   async function downloadSelected(){
     const chosen=[...selected].map(i=>items.get(i)).filter(Boolean);
@@ -1045,9 +1125,14 @@ function albumPage(view,id,startItem){
     if(!chosen.length)return;
     if(!await confirmAction('Remove '+chosen.length+' '+(chosen.length===1?'item':'items')+' from “'+album.title+'”? This deletes them for everyone and cannot be undone.',{label:'Remove',danger:true}))return;
     try{
-      const {removed}=await api(base(album.id)+'/remove',jsonRequest('POST',{ids:chosen.map(i=>i.id)}));
+      let removed=0;
+      // The server takes up to 500 at a time.
+      for(let at=0;at<chosen.length;at+=500){
+        const part=chosen.slice(at,at+500);
+        removed+=(await api(base(album.id)+'/remove',jsonRequest('POST',{ids:part.map(i=>i.id)}))).removed;
+        for(const item of part)removeTile(item);
+      }
       notice(removed+' '+(removed===1?'item':'items')+' removed.');
-      for(const item of chosen)removeTile(item);
       setSelecting(false);
     }catch(error){notice(error.message);}
   }
