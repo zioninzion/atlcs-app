@@ -50,6 +50,11 @@ async function run(engine){
       db.prepare('INSERT INTO shared_album_items(id,album_id,uploader_id,object_key,name,mime,size,created_at) VALUES(?,?,?,?,?,?,?,?)').run(randomUUID(),album,users['Grace Kim'].id,'album-'+randomUUID(),
         large?'long.mp4':'photo-'+String(n).padStart(3,'0')+'.png',large?'video/mp4':'image/png',large?500*1048576:picture.length,now-n*2000000);
     }
+    // Someone with a long name is tagged, so the People menu shows beside Sort.
+    const long=randomUUID();
+    db.prepare('INSERT INTO accounts VALUES (?,?,?,?)').run(long,long+'@example.test','fixture','fixture');
+    db.prepare('INSERT INTO profiles(user_id,name) VALUES (?,?)').run(long,'Bartholomew Featherstonehaugh');
+    db.prepare('INSERT INTO shared_album_tags(item_id,user_id,created_at) SELECT id,?,? FROM shared_album_items ORDER BY created_at DESC LIMIT 2').run(long,now);
     db.close();
     browser=await (engine==='webkit'?playwright.webkit.launch():playwright.chromium.launch({channel:'chrome'}));
     const open=async(name,width,phone)=>{
@@ -76,6 +81,15 @@ async function run(engine){
       const v=await open('Sam Lee',width,width<1000);
       assert((await v.select.locator('span').boundingBox()).width>20,'Select shows its name');
       await v.text(v.select,'Select');
+      const line=async()=>{
+        const [people,sort]=await Promise.all(['[data-person]','[data-sort]'].map(s=>v.page.locator(s).boundingBox()));
+        assert(Math.abs(people.y-sort.y)<2&&people.x+people.width<=sort.x,'People and Sort share a line at '+width+': '+JSON.stringify([people,sort]));
+        assert(sort.x+sort.width<=width,'Sort fits');
+      };
+      await line();
+      await v.page.locator('[data-person]').selectOption({index:1});await v.tiles(2);await line();
+      await v.page.screenshot({path:join(shots,`people-${engine}-${width}.png`)});
+      await v.page.locator('[data-person]').selectOption('');await until(async()=>await v.page.locator('.album-tile').count()>2,true,'everyone');
       await v.page.screenshot({path:join(shots,`toolbar-${engine}-${width}.png`)});
       await v.select.click();await v.every.click();await v.count(131);await v.tiles(131);
       assert.equal(await v.page.locator('.album-tile[aria-selected=true]').count(),131);
