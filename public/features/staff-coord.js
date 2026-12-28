@@ -1,7 +1,7 @@
 import {rememberEdit,rememberTask} from './team-history.js';
 import {projectDocuments} from './coord-documents.js';
 import {api} from '../api.js';
-import {confirmAction,empty,esc,icon,iconButton,linkButton,notice,shareLinkButton,showDialog} from '../ui.js';
+import {addFieldClear,confirmAction,empty,esc,icon,iconButton,linkButton,notice,shareLinkButton,showDialog} from '../ui.js';
 import {jsonRequest,protectInput} from './forms.js';
 import {staffDay,staffZone,weekOfDate} from '../staff-calc.js';
 import {calendarAgenda,calendarAgendaEntry,calendarApprovalsRequired,calendarCategories,calendarTotals,calendarWeekend,defaultDayStatus,agendaSections,attention,longDate,milestones,parseAgenda,planningGroups,shiftDate,shortDate,stageLabel,stages} from '../coord-calc.js';
@@ -15,6 +15,10 @@ async function write(path,data,method='PUT'){
 }
 const libraryLink=()=>linkButton('Team Library','#team/coord/library','outline','folder');
 const groupTitles={attention:'Needs attention',underway:'Underway',upcoming:'Coming up',undated:'No dates yet',done:'Done'};
+const stageIcons={not_started:'circle',planning:'edit',ready:'star',underway:'play',done:'check'};
+const groupIcons={attention:'alert',underway:'play',upcoming:'calendar',undated:'clock',done:'check'};
+const stageIcon=key=>icon(stageIcons[key]??'circle');
+const reasonLine=reason=>`<p class="staff-coord-reason">${icon('alert')}<span>${esc(reason)}</span></p>`;
 const safeId=/^[a-f0-9-]{36}$/;
 const memoryKey='atlcs:coord-filters';
 const eventReviewDate=new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeStyle:'short',timeZone:staffZone});
@@ -92,7 +96,7 @@ async function renderPlanning(content,dialogs,{me,title,active,session,listen}){
   const coach=me.coach||me.admin;
   let yearId=session.coordYear??null,data,reviewedEvents,loadVersion=0;
   const reviewQueue=document.createElement('section');
-  reviewQueue.className='staff-section';
+  reviewQueue.className='staff-section staff-coord-review';
   reviewQueue.hidden=true;
   const filters=loadFilters();
   async function loadReviewQueue(canApply){
@@ -105,7 +109,7 @@ async function renderPlanning(content,dialogs,{me,title,active,session,listen}){
       if(!pending.length){reviewQueue.hidden=true;reviewQueue.replaceChildren();return;}
       reviewQueue.innerHTML=`<div class="staff-row staff-between"><h2>Events needing review</h2>${linkButton('Team events','#team/events')}</div>
         <ul class="staff-events-list">${pending.map(event=>`<li class="staff-event"><div class="staff-event-info">
-          <a href="#events/${esc(event.id)}"><strong>${esc(event.title)}</strong></a>
+          <a class="staff-coord-review-event" href="#events/${esc(event.id)}">${icon('alert')}<strong>${esc(event.title)}</strong></a>
           <small>${eventReviewDate.format(event.starts)}${event.location?' · '+esc(event.location):''}</small>
         </div></li>`).join('')}</ul>`;
     }catch{
@@ -119,10 +123,14 @@ async function renderPlanning(content,dialogs,{me,title,active,session,listen}){
     const version=canApply?loadVersion:++loadVersion;
     const latest=await api('staff/coord'+(yearId?'?year='+yearId:''),listen);
     if(!active()||version!==loadVersion||canApply&&(!canApply()||!staffDataChanged(data,latest)))return;
+    // The search box stays in place when only projects changed, so a background refresh does not reset the phone keyboard.
+    const frame=value=>[value?.year,value?.years,value?.dates];
+    const projectsOnly=Boolean(canApply&&latest.year&&content.querySelector('[data-coord-results]')&&!staffDataChanged(frame(data),frame(latest)));
     data=latest;
     yearId=data.year?.id??null;
     session.coordYear=yearId;
-    if(canApply){
+    if(projectsOnly)redrawStaff(content,showResults);
+    else if(canApply){
       const sections=['.staff-coord-campus','.staff-coord-group','.staff-coord-tools','[data-archived-projects]'].filter(selector=>content.querySelector(selector)?.open);
       redrawStaff(content,draw);
       for(const selector of sections){const section=content.querySelector(selector);if(section)section.open=true;}
@@ -130,14 +138,14 @@ async function renderPlanning(content,dialogs,{me,title,active,session,listen}){
   }
   function card({project,reasons,next}){
     const names=memberNames(me,project.members);
-    const progress=project.tasks_total?`<span>${icon('check')}${project.tasks_done}/${project.tasks_total}</span>`:'';
+    const progress=project.tasks_total?`<span${project.tasks_done===project.tasks_total?' class="staff-coord-complete"':''}>${icon('checklist')}${project.tasks_done}/${project.tasks_total}</span>`:'';
     const dates=project.start_date?`<span>${icon('calendar')}${esc(dateRange(project.start_date,project.end_date))}</span>`:'';
-    return `<li class="staff-coord-card${reasons.length?' attention':''}">
+    return `<li class="staff-coord-card coord-tone${reasons.length?' attention':''}" data-stage="${esc(project.stage)}">
       <div class="staff-row staff-between"><a class="staff-coord-title" href="#team/coord/project/${esc(project.id)}">${esc(project.title)}</a>
-        <span class="staff-coord-stage" data-stage="${esc(project.stage)}">${esc(stageLabel(project.stage))}</span></div>
-      ${reasons.map(reason=>`<p class="staff-coord-reason">${esc(reason)}</p>`).join('')}
+        <span class="staff-coord-stage">${stageIcon(project.stage)}${esc(stageLabel(project.stage))}</span></div>
+      ${reasons.map(reasonLine).join('')}
       <div class="staff-row staff-coord-meta">
-        ${next&&!reasons.length?`<span>${esc(next.label)} ${esc(shortDate(next.date))}</span>`:''}${dates}${progress}
+        ${next&&!reasons.length?`<span class="staff-coord-next">${icon('clock')}${esc(next.label)} ${esc(shortDate(next.date))}</span>`:''}${dates}${progress}
         ${names.length?`<span>${icon('users')}${esc(names.join(', '))}</span>`:''}
         ${shareProject(project)}
         ${project.folder_url?`<a ${linkAttributes(project.folder_url)}>${icon('folder')}Folder</a>`:''}
@@ -161,42 +169,54 @@ async function renderPlanning(content,dialogs,{me,title,active,session,listen}){
       content.querySelector('[data-act=new-year]')?.addEventListener('click',()=>yearDialog());
       return;
     }
-    const query=filters.query.trim().toLowerCase();
-    const shown=data.projects.filter(project=>(!filters.mine||isMine(me,project))&&(!filters.stage||project.stage===filters.stage)&&
-      (!query||project.title.toLowerCase().includes(query)||memberNames(me,project.members).some(name=>name.toLowerCase().includes(query))));
-    const groups=planningGroups(shown,today);
     const yearPicker=data.years.length>1?`<label class="staff-coord-year"><span class="sr-only">Planning year</span><select data-act="year">${data.years.map(year=>option(year.id,year.name,data.year.id)).join('')}</select></label>`:
       `<h2>${esc(data.year.name)}</h2>`;
     const tools=coach?`<details class="staff-coord-tools"><summary class="button outline">${icon('settings')}Year tools</summary><div class="stack">
       ${button('Import from spreadsheet','import')}${button('Campus dates','dates')}${button('Start next year','rollover')}${button('Edit this year','edit-year')}${button('New planning year','new-year')}</div></details>`:'';
+    content.innerHTML=title()+libraryLink()+(me.manageFinance?linkButton('Annual budget','#finance/budget','outline','checklist'):'')+`<div class="staff-row staff-between staff-coord-head">${yearPicker}
+      <div class="staff-row">${tools}<button type="button" class="button primary" data-act="new-project">${icon('plus')}Project</button></div></div>
+      <div class="staff-row staff-coord-filters">
+        <label class="field coord-icon-field"><span class="sr-only">Search projects</span>${icon('search')}<input type="search" data-act="search" placeholder="Search projects or people" value="${esc(filters.query)}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="search"></label>
+        <button type="button" class="button outline" data-act="mine" aria-pressed="${filters.mine}">${icon('profile')}My projects</button>
+        <label class="field coord-icon-field coord-tone" data-stage="${esc(filters.stage)}"><span class="sr-only">Stage</span>${filters.stage?stageIcon(filters.stage):icon('filter')}<select data-act="stage">${option('','All stages',filters.stage)}${stages.map(([key,label])=>option(key,label,filters.stage)).join('')}</select></label>
+      </div>${campusStrip(today)}
+      <div class="staff-coord-results" data-coord-results></div>
+      <details class="staff-section" data-archived-projects><summary>${icon('history')}Archived projects</summary><div></div></details>`;
+    content.children[0].after(reviewQueue);
+    showResults();
+    bind();
+  }
+  // Searching and filtering redraw only the results. Replacing the search box while someone types resets the phone keyboard's capitals.
+  function showResults(){
+    const results=content.querySelector('[data-coord-results]'),today=staffDay().date;
+    const doneOpen=results.querySelector('details.staff-coord-group')?.open;
+    const query=filters.query.trim().toLowerCase();
+    const shown=data.projects.filter(project=>(!filters.mine||isMine(me,project))&&(!filters.stage||project.stage===filters.stage)&&
+      (!query||project.title.toLowerCase().includes(query)||memberNames(me,project.members).some(name=>name.toLowerCase().includes(query))));
+    const groups=planningGroups(shown,today);
     const section=key=>{
       const list=groups[key];
       if(!list.length)return '';
       const body=`<ul class="staff-coord-list">${list.map(card).join('')}</ul>`;
-      return key==='done'?`<details class="staff-coord-group"><summary><h3>${groupTitles[key]} <span class="muted">${list.length}</span></h3></summary>${body}</details>`:
-        `<section class="staff-coord-group" data-group="${key}"><h3>${groupTitles[key]} <span class="muted">${list.length}</span></h3>${body}</section>`;
+      return key==='done'?`<details class="staff-coord-group" ${doneOpen?'open':''}><summary><h3 class="coord-tone" data-group="${key}">${icon(groupIcons[key])}${groupTitles[key]} <span class="muted">${list.length}</span></h3></summary>${body}</details>`:
+        `<section class="staff-coord-group" data-group="${key}"><h3 class="coord-tone" data-group="${key}">${icon(groupIcons[key])}${groupTitles[key]} <span class="muted">${list.length}</span></h3>${body}</section>`;
     };
     const total=data.projects.length;
-    content.innerHTML=title()+libraryLink()+(me.manageFinance?linkButton('Annual budget','#finance/budget','outline','checklist'):'')+`<div class="staff-row staff-between staff-coord-head">${yearPicker}
-      <div class="staff-row">${tools}<button type="button" class="button primary" data-act="new-project">${icon('plus')}Project</button></div></div>
-      <div class="staff-row staff-coord-filters">
-        <label class="field staff-coord-search"><span class="sr-only">Search projects</span><input type="search" data-act="search" placeholder="Search projects or people" value="${esc(filters.query)}"></label>
-        <button type="button" class="button outline" data-act="mine" aria-pressed="${filters.mine}">${icon('profile')}My projects</button>
-        <label class="field"><span class="sr-only">Stage</span><select data-act="stage">${option('','All stages',filters.stage)}${stages.map(([key,label])=>option(key,label,filters.stage)).join('')}</select></label>
-      </div>${campusStrip(today)}
-      ${total?(shown.length?Object.keys(groupTitles).map(section).join(''):'<p class="muted">No projects match these filters.</p>'):
-        `<section class="staff-section"><p>No projects in ${esc(data.year.name)} yet.</p><div class="staff-row">${button('Add a project','new-project')}${coach?button('Import from spreadsheet','import'):''}</div></section>`}
-      <details class="staff-section" data-archived-projects><summary>Archived projects</summary><div></div></details>`;
-    content.children[0].after(reviewQueue);
-    bind();
+    results.innerHTML=total?(shown.length?Object.keys(groupTitles).map(section).join(''):'<p class="muted">No projects match these filters.</p>'):
+        `<section class="staff-section"><p>No projects in ${esc(data.year.name)} yet.</p><div class="staff-row">${button('Add a project','new-project')}${coach?button('Import from spreadsheet','import'):''}</div></section>`;
+    results.querySelectorAll('[data-act=new-project]').forEach(control=>control.addEventListener('click',newProject));
+    results.querySelectorAll('[data-act=import]').forEach(control=>control.addEventListener('click',()=>importDialog()));
   }
+  function newProject(){projectDialog(dialogs,me,{year_id:data.year.id},async project=>{location.hash='#team/coord/project/'+project.id;});}
   function bind(){
-    const on=(act,event,handler)=>content.querySelectorAll(`[data-act="${act}"]`).forEach(control=>control.addEventListener(event,handler));
+    const results=content.querySelector('[data-coord-results]');
+    const on=(act,event,handler)=>content.querySelectorAll(`[data-act="${act}"]`).forEach(control=>{if(!results.contains(control))control.addEventListener(event,handler);});
+    addFieldClear(content.querySelector('[data-act=search]'));
     on('year','change',event=>{yearId=event.target.value;load().catch(error=>notice(error.message));});
-    on('search','input',event=>{filters.query=event.target.value;saveFilters(filters);redrawKeepingFocus('search');});
-    on('mine','click',()=>{filters.mine=!filters.mine;saveFilters(filters);draw();});
-    on('stage','change',event=>{filters.stage=event.target.value;saveFilters(filters);draw();});
-    on('new-project','click',()=>projectDialog(dialogs,me,{year_id:data.year.id},async project=>{location.hash='#team/coord/project/'+project.id;}));
+    on('search','input',event=>{filters.query=event.target.value;saveFilters(filters);showResults();});
+    on('mine','click',event=>{filters.mine=!filters.mine;event.currentTarget.setAttribute('aria-pressed',String(filters.mine));saveFilters(filters);showResults();});
+    on('stage','change',event=>{filters.stage=event.target.value;const field=event.target.closest('label');field.dataset.stage=filters.stage;field.querySelector('svg').outerHTML=filters.stage?stageIcon(filters.stage):icon('filter');saveFilters(filters);showResults();});
+    on('new-project','click',newProject);
     on('new-year','click',()=>yearDialog());
     on('edit-year','click',()=>yearDialog(data.year));
     on('dates','click',()=>datesDialog());
@@ -222,12 +242,6 @@ async function renderPlanning(content,dialogs,{me,title,active,session,listen}){
         `<li><a href="#team/coord/project/${esc(project.id)}">${esc(project.title)}</a></li>`).join('')}</ul>`:'<p>No archived projects this year.</p>';
       if(list.innerHTML!==markup)redrawStaff(list,()=>{list.innerHTML=markup;});
     }catch(error){if(!canApply)list.textContent=error.message;}
-  }
-  function redrawKeepingFocus(act){
-    const input=content.querySelector(`[data-act="${act}"]`),position=input?.selectionStart;
-    draw();
-    const next=content.querySelector(`[data-act="${act}"]`);
-    if(next){next.focus({preventScroll:true});try{next.setSelectionRange(position,position);}catch{}}
   }
   function yearDialog(year){
     const now=staffDay().date,startYear=Number(now.slice(0,4))-(Number(now.slice(5,7))<8?1:0);
@@ -513,9 +527,9 @@ async function renderProject(content,dialogs,{me,title,active,documentField,list
       <section class="staff-section staff-coord-project">
         <h2>${esc(project.title)}</h2>
         <p class="muted">${esc(project.year?.name??'')}${project.recurring?' · repeats every year':''}</p>
-        ${reasons.map(reason=>`<p class="staff-coord-reason">${esc(reason)}</p>`).join('')}
+        ${reasons.map(reasonLine).join('')}
         <div class="staff-row staff-coord-stages" role="group" aria-label="Stage">${stages.map(([key,label])=>
-          `<button type="button" class="button outline" data-stage-choice="${key}" aria-pressed="${project.stage===key}">${esc(label)}</button>`).join('')}</div>
+          `<button type="button" class="button outline coord-tone" data-stage="${key}" data-stage-choice="${key}" aria-pressed="${project.stage===key}">${stageIcon(key)}${esc(label)}</button>`).join('')}</div>
         <dl class="staff-coord-dates">${milestones.map(([field,label])=>`<div><dt>${esc(label)}</dt><dd>${project[field]?esc(longDate(project[field])):'<span class="muted">—</span>'}</dd></div>`).join('')}</dl>
         ${clash.length?`<p class="staff-coord-clash">${icon('calendar')}Overlaps ${clash.map(row=>esc(`${row.campus} ${row.label} (${dateRange(row.start_date,row.end_date)})`)).join(', ')}</p>`:''}
         <p>${icon('users')} ${names.length?esc(names.join(', ')):'<span class="muted">No committee yet</span>'}</p>
