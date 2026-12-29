@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -80,4 +81,30 @@ test('announcements have a distinct trumpet icon while notifications retain the 
  assert.equal(glyph('notifications'),'bell');
  assert.match(icon('trumpet'),/<path d=/);
  assert.notEqual(icon('trumpet'),icon('bell'));
+});
+
+test('Team alerts open the page they are about, from the inbox and from a push',()=>{
+ const id='0b9c6f8e-2d3a-4c1b-9e7f-1a2b3c4d5e6f',handlers={},shown=[];
+ const self={location:{href:'https://example.test/sw.js?v=test',origin:'https://example.test'},addEventListener:(name,fn)=>handlers[name]=fn,
+  registration:{showNotification:async(_,options)=>shown.push(options.data.path)},clients:{matchAll:async()=>[{visibilityState:'visible',postMessage(){}}]}};
+ vm.runInNewContext(readFileSync('public/sw.js','utf8'),{self,URL});
+ const push=path=>{handlers.push({data:{json:()=>({title:'Alert',body:'',path})},waitUntil(){}});return shown.at(-1);};
+ // Every Team address the alert senders use, so a new one cannot quietly fall back to the inbox.
+ const sent=new Set();
+ for(const file of ['staff-notifications','staff-students','staff','library-forms']){
+  const source=readFileSync('worker/'+file+'.js','utf8');
+  for(const [,path] of source.matchAll(/'(#team[^']*)'/g))sent.add(path.endsWith('/week/')?path+'21':path.endsWith('/')?path+id:path);
+ }
+ for(const path of ['#team/sheet/week/21','#team/sheet','#team/today','#team/students/'+id,'#team/coord/library/'+id])assert(sent.has(path),path+' is sent');
+ for(const path of sent){
+  assert.equal(notificationHref({path}),path);
+  assert.equal(push(path),path);
+ }
+ // Alerts saved before the addresses changed still open; the inbox shows the current address.
+ assert.equal(notificationHref({path:'#staff/calendar/week/21'}),'#team/sheet/week/21');
+ assert.equal(push('#staff/calendar/week/21'),'#staff/calendar/week/21');
+ for(const path of ['#team/sheet/week/0','#team/sheet/week/21/extra','#team/unknown','#team/students/not-an-id']){
+  assert.equal(notificationHref({path}),'#notifications');
+  assert.equal(push(path),'#notifications');
+ }
 });
