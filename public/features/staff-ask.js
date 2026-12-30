@@ -176,7 +176,7 @@ export async function mountAsk({active,signal,user,refresh}){
   button.className='icon-button header-ask';
   button.title='Ask';
   button.setAttribute('aria-label','Ask');
-  button.innerHTML=icon('ask');
+  button.innerHTML=icon('ask')+'<span>Ask</span>';
   button.onclick=()=>{if(active()&&!document.querySelector('dialog[open]'))openAsk(user,refresh);};
   place.before(button);
   signal.addEventListener('abort',()=>button.remove(),{once:true});

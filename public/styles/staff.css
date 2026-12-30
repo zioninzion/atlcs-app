@@ -1563,4 +1563,9 @@ button.schedule-row:hover{background:var(--surface-muted)}
 .ask-form .icon-button{width:44px;height:44px;flex:none}
 .ask-about{margin-top:.5rem;color:var(--muted);font-size:.82rem}
 .ask-about p{margin:.35rem 0 0}
+/* Its own color, so it stands out from the other header buttons. White text is at least 4.5:1 along the whole gradient. */
+.header-actions .header-ask{width:auto;padding-inline:12px;border:0;border-radius:999px;background:linear-gradient(120deg,#4f46e5,#9333ea 55%,#c026d3);color:#fff;font-size:.88rem;font-weight:700}
+.header-actions .header-ask:hover{background:linear-gradient(120deg,#4338ca,#7e22ce 55%,#a21caf)}
+@media(max-width:380px){.header-actions .header-ask{padding:0}.header-ask>span{display:none}}
+@media(forced-colors:active){.header-actions .header-ask{background:ButtonFace;color:ButtonText;border:1px solid}}
 @media(max-width:360px){.topbar:has(.header-ask) .mobile-brand>a:not(.logo-link){display:none}}
