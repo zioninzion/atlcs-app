@@ -61,7 +61,9 @@ test('staff create albums and only people given access can upload', async()=>{
   assert.equal(objects.size,before);
   await settle();
   // The owner and the viewer are told once about new photos, the uploader is not.
-  const notices=db.prepare("SELECT user_id FROM notification_inbox WHERE title LIKE '%added to%'").all().map(r=>r.user_id).sort();
+  const photoNotices=db.prepare("SELECT user_id,path FROM notification_inbox WHERE title LIKE '%added to%'").all(),notices=photoNotices.map(r=>r.user_id).sort();
+  // The alert opens the photo that set it off, not only the album.
+  for(const notice of photoNotices)assert.equal(notice.path,'#albums/'+id+'/'+item.id);
   assert.deepEqual(notices,[accounts.member.id,accounts.staff.id].sort());
   await expect(call('otherStaff',path('image/jpeg'),'POST',jpeg(3000,9),{'content-type':'image/jpeg'}),201);
   await settle();

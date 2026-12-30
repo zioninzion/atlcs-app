@@ -121,7 +121,7 @@ export function openAlbumViewer(host,{album,items,index,opener,onCaption,onRemov
     </div>`;
   const find=selector=>dialog.querySelector(selector);
   const stage=find('[data-stage]'),media=find('[data-media]'),peek=find('[data-peek]'),panel=find('[data-panel]'),strip=find('[data-strip]'),body=find('.album-viewer-body');
-  let current=index,guard=null,closing=false,zoom=null,player=null,sliding=false,stripCount=-1,direction=0,hintShown=Boolean(get('album-viewer-hint',false));
+  let current=index,shownId=null,guard=null,closing=false,zoom=null,player=null,sliding=false,stripCount=-1,direction=0,hintShown=Boolean(get('album-viewer-hint',false));
   const list=()=>items();
   const item=()=>list()[current];
   const wide=()=>matchMedia('(min-width:900px)').matches;
@@ -944,6 +944,7 @@ export function openAlbumViewer(host,{album,items,index,opener,onCaption,onRemov
     if(!entries[next]){direction=0;return null;}
     current=next;
     const entry=entries[next];
+    shownId=entry.id;
     find('[data-title]').textContent=entry.caption||entry.name;
     find('[data-position]').textContent=(next+1)+' of '+entries.length+(album.more?'+':'');
     find('[data-prev]').disabled=next===0;
@@ -1050,6 +1051,10 @@ export function openAlbumViewer(host,{album,items,index,opener,onCaption,onRemov
   host.append(dialog);showDialog(dialog);
   void show(index);
   find('[data-close]').focus({preventScroll:true});
-  return {refresh:()=>show(current),itemsChanged:()=>{drawStrip();const entries=list();find('[data-position]').textContent=(current+1)+' of '+entries.length+(album.more?'+':'');find('[data-next]').disabled=current===entries.length-1;},get index(){return current;}};
+  return {refresh:()=>show(current),itemsChanged:()=>{
+    // Items can arrive before the one on screen, so its place is looked up again.
+    const entries=list(),place=entries.findIndex(entry=>entry.id===shownId);
+    if(place>=0&&place!==current&&!sliding){current=place;preload();}
+    drawStrip();find('[data-prev]').disabled=current===0;find('[data-position]').textContent=(current+1)+' of '+entries.length+(album.more?'+':'');find('[data-next]').disabled=current===entries.length-1;},get index(){return current;}};
 }
 export {day as dayFormat};

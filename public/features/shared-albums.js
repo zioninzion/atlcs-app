@@ -676,10 +676,12 @@ function albumPage(view,id,startItem){
     if(viewer)return;
     let list=ordered();
     if(!list.some(i=>i.id===entry.id))list=[entry];
-    const single=list.length===1&&!items.has(entry.id);
+    // A linked item from a page that has not loaded shows by itself until surround() reaches it.
+    let waiting=!items.has(entry.id);
+    const alone=()=>waiting&&=!items.has(entry.id);
     const handle=openAlbumViewer(view,{
-      album:{id:album.id,title:album.title,canManage:album.canManage,get more(){return next!==null&&!single;},loadMore:()=>{if(next!==null&&!single&&!controller?.loading)void load(false);}},
-      items:()=>single?[entry]:ordered(),index:list.findIndex(i=>i.id===entry.id),opener,
+      album:{id:album.id,title:album.title,canManage:album.canManage,get more(){return next!==null&&!alone();},loadMore:()=>{if(next!==null&&!alone()&&!controller?.loading)void load(false);}},
+      items:()=>alone()?[entry]:ordered(),index:list.findIndex(i=>i.id===entry.id),opener,
       onRoute:shown=>{route(shown);if(!shown)viewer=null;},
       onPreview:changed=>{
         const shown=items.get(changed.id);if(shown&&shown!==changed){shown.thumb=true;shown.thumbVersion=changed.thumbVersion;}
@@ -706,6 +708,15 @@ function albumPage(view,id,startItem){
       }
     });
     viewer=handle;
+    if(waiting)void surround(entry,handle);
+  }
+  // Load the pages up to a linked item, so the photos around it can be swiped to. Very long albums stop at 20 pages.
+  async function surround(entry,handle){
+    for(let page=0;page<20&&viewer===handle&&next!==null&&!items.has(entry.id);page++){
+      const from=next;
+      await load(false);
+      if(next===from)return;
+    }
   }
   function removeTile(removed){
     const article=view.querySelector('.album-tile[data-item="'+removed.id+'"]');

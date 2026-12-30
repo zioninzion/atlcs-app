@@ -397,7 +397,7 @@ async function addItem(env,ctx,identity,access,item){
     if(/FOREIGN KEY/i.test(error.message))missing();
     throw error;
   }
-  // At most one "new photos" alert per uploader, album and hour.
+  // At most one "new photos" alert per uploader, album and hour. It opens the photo or video that set it off.
   const claim=await db.prepare('INSERT OR IGNORE INTO notification_claims VALUES (?,?,?,?) RETURNING id')
     .bind('album-upload:'+access.album.id+':'+identity.userId+':'+Math.floor(now/3600000),now,identity.userId,crypto.randomUUID()).first();
   if(claim){
@@ -406,7 +406,7 @@ async function addItem(env,ctx,identity,access,item){
       .bind(access.album.id,identity.userId,access.album.id,identity.userId).all();
     const actor=await actorName(db,identity.userId);
     await notify(env,ctx,results.map(row=>row.user_id),{title:actor+' added to “'+access.album.title+'”',
-      body:'New '+(item.mime.startsWith('video/')?'videos and photos':'photos')+' in the shared album.',path:'#albums/'+access.album.id,key:claim.id});
+      body:'New '+(item.mime.startsWith('video/')?'videos and photos':'photos')+' in the shared album.',path:'#albums/'+access.album.id+'/'+item.id,key:claim.id});
   }
   return {id:item.id,name:item.name,mime:item.mime,size:item.size,width:item.width,height:item.height,takenAt:item.takenAt,createdAt:now,
     duration:item.duration??null,camera:item.camera??null,caption:'',uploader:await actorName(db,identity.userId),thumb:false,mine:true,canRemove:true,
