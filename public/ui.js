@@ -505,19 +505,27 @@ export const row = ({title, copy, href, art, glyph = 'link', end, progress, disa
   const main=href&&!disabled?'<a class="list-row" href="'+esc(href)+'"'+(searchPhrase?' data-search-phrase="'+esc(searchPhrase)+'"':'')+'>'+contents+'</a>':'<div class="list-row">'+contents+'</div>';
   return action?'<div class="row-with-action">'+main+action+'</div>':main;
 };
-let noticeTimer;
+let noticeTimer,shownNotice;
 export function notice(message,{undo}={}) {
-  const el=document.querySelector('#notice');
+  // A full-screen dialog covers the usual notice, so one with its own place for notices (the album viewer) shows them itself.
+  const el=shownNotice=document.querySelector('dialog[open]>.notice')??document.querySelector('#notice');
   el.textContent=message;
   if(typeof undo==='function'){
     const button=document.createElement('button');
     button.type='button';button.className='button text-button';button.textContent='Undo';
-    button.onclick=()=>{el.hidden=true;undo();};
+    button.onclick=()=>{shownNotice.hidden=true;undo();};
     el.append(' ',button);
   }
   el.hidden=false;
   clearTimeout(noticeTimer);
-  noticeTimer=setTimeout(()=>{el.hidden=true;},undo?8000:4000);
+  noticeTimer=setTimeout(()=>{shownNotice.hidden=true;},undo?8000:4000);
+}
+// A closing dialog hands a notice it still shows, and its Undo, to the page.
+export function releaseNotice(dialog){
+  const from=dialog.querySelector(':scope>.notice'),el=document.querySelector('#notice');
+  if(!from||from.hidden||!el)return;
+  el.replaceChildren(...from.childNodes);
+  from.hidden=true;el.hidden=false;shownNotice=el;
 }
 
 async function loadShareChats(dialog,url,title){

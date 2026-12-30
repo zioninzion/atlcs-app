@@ -97,6 +97,9 @@ test('staff create albums and only people given access can upload', async()=>{
   assert.equal((await call('member','/'+id+'/items/'+item.id,'DELETE')).status,403);
   const keys=db.prepare('SELECT object_key,thumb_key,display_key FROM shared_album_items WHERE id=?').get(item.id);
   await expect(call('otherStaff','/'+id+'/items/'+item.id,'DELETE'));
+  await settle();await drainMediaDeletions(env);
+  assert.equal(objects.has(keys.object_key),true);
+  await expect(call('otherStaff','/'+id+'/trash','POST',{ids:[item.id],action:'delete'}));
   await settle();
   await drainMediaDeletions(env);
   assert.equal(objects.has(keys.object_key),false);
@@ -246,9 +249,11 @@ test('people who can open an album react to and comment on its items', async()=>
   // Someone removed from the album can no longer react or comment.
   await expect(call('staff','/'+id+'/people','PUT',{people:[{userId:accounts.member.id,role:null}]}));
   assert.equal((await call('member',social('comments'),'POST',{body:'Still here?'})).status,404);
-  // Removing the item removes its reactions and comments.
+  // Deleting the item for good removes its reactions and comments.
   await expect(call('otherStaff',social('comments'),'POST',{body:'Last one'}),201);
   await expect(call('otherStaff','/'+id+'/items/'+item.id,'DELETE'));
+  assert.equal(db.prepare('SELECT count(*) n FROM shared_album_comments').get().n,1);
+  await expect(call('otherStaff','/'+id+'/trash','POST',{ids:[item.id],action:'delete'}));
   assert.equal(db.prepare('SELECT count(*) n FROM shared_album_comments').get().n,0);
   assert.equal(db.prepare('SELECT count(*) n FROM shared_album_reactions').get().n,0);
 });
@@ -305,6 +310,7 @@ test('people who can open an album tag people in its photos, with or without a f
   await expect(call('otherStaff',tags(video)+'?user='+accounts.staff.id,'DELETE'));
   // Removing the item removes its tags.
   await expect(call('otherStaff','/'+id+'/items/'+item.id,'DELETE'));
+  await expect(call('otherStaff','/'+id+'/trash','POST',{ids:[item.id],action:'delete'}));
   assert.equal(db.prepare('SELECT count(*) n FROM shared_album_tags').get().n,0);
 });
 
@@ -400,4 +406,65 @@ test('albums in Trash can be deleted forever by their owner', async()=>{
   await expect(call('staff','/'+id+'?forever=1','DELETE'));
   assert.equal(db.prepare('SELECT count(*) n FROM shared_albums').get().n,0);
   assert.equal(db.prepare('SELECT count(*) n FROM shared_album_items').get().n,0);
+});
+
+test('removed photos wait in Trash for 30 days and can be restored or deleted forever', async()=>{
+  const {call,accounts,db,objects,settle,env}=albums();
+  const {id}=await expect(call('staff','','POST',{title:'Retreat'}),201);
+  await expect(call('staff','/'+id+'/people','PUT',{people:[{userId:accounts.member.id,role:'contributor'},{userId:accounts.otherStaff.id,role:'viewer'}],notify:false}));
+  const add=async(who,name)=>(await expect(call(who,'/'+id+'/items?name='+name+'&type=image/jpeg','POST',jpeg(),{'content-type':'image/jpeg'}),201)).item;
+  const one=await add('member','one.jpg'),two=await add('member','two.jpg'),three=await add('staff','three.jpg');
+  await expect(call('staff','/'+id+'/items/'+one.id+'/comments','POST',{body:'Keep me'}),201);
+  await expect(call('staff','/'+id+'/items/'+one.id+'/tags','POST',{userId:accounts.member.id}),201);
+  let {album}=await expect(call('staff','/'+id));
+  await expect(call('staff','/'+id,'PUT',{cover:one.id,revision:album.revision}));
+  const trashOf=async who=>(await expect(call(who,'?trash=1'))).items.map(i=>i.id).sort();
+  const thumb=(who,item)=>call(who,'/'+id+'/items/'+item.id+'?size=thumb&trash=1');
+  // The uploader removes one: it leaves the album, its counts, its People filter and its cover.
+  await expect(call('member','/'+id+'/items/'+one.id,'DELETE'));
+  const after=await expect(call('staff','/'+id));
+  assert.deepEqual(after.items.map(i=>i.id).includes(one.id),false);
+  assert.equal(after.album.counts.total,2);assert.equal(after.album.cover,null);assert.deepEqual(after.album.tagged,[]);
+  const listed=(await expect(call('otherStaff'))).albums[0];
+  assert.equal(listed.items,2);assert.notEqual(listed.cover.id,one.id);
+  for(const [path,method,body] of [['','GET'],['?info=1','GET'],['?size=thumb','GET'],['/social','GET'],['/comments','POST',{body:'x'}],['','PUT',{caption:'x'}],['','DELETE']])
+    assert.equal((await call('staff','/'+id+'/items/'+one.id+path,method,body)).status,404,method+path);
+  assert.equal((await call('staff','/'+id,'PUT',{cover:one.id,revision:after.album.revision})).status,404);
+  // Changing the album does not lose the cover, which returns with the photo.
+  await expect(call('staff','/'+id,'PUT',{title:'Retreat 2026',revision:after.album.revision}));
+  // The uploader, the owner and an administrator see it in Trash; a viewer does not.
+  for(const who of ['member','staff','admin'])assert.deepEqual(await trashOf(who),[one.id],who);
+  assert.deepEqual(await trashOf('otherStaff'),[]);
+  assert.equal((await expect(call('member'))).trash,1);assert.equal((await expect(call('otherStaff'))).trash,0);
+  assert.equal((await thumb('member',one)).status,200);assert.equal((await thumb('otherStaff',one)).status,404);
+  assert.equal((await expect(call('otherStaff','/'+id+'/trash','POST',{ids:[one.id],action:'restore'}))).changed,0);
+  assert.equal((await call('member','/'+id+'/trash','POST',{ids:[one.id],action:'keep'})).status,400);
+  assert.equal((await call('outsider','/'+id+'/trash','POST',{ids:[one.id],action:'restore'})).status,404);
+  assert.equal((await expect(call('member','/'+id+'/trash','POST',{ids:[one.id],action:'restore'}))).changed,1);
+  const back=await expect(call('staff','/'+id));
+  assert.equal(back.album.cover,one.id);assert.equal(back.items.find(i=>i.id===one.id).comments,1);assert.equal(back.album.tagged.length,1);
+  assert.deepEqual(back.items.map(i=>i.id).sort(),[one.id,two.id,three.id].sort());
+  // Someone who can only remove their own removes nothing else; what a manager removes, its uploader cannot bring back.
+  assert.equal((await expect(call('member','/'+id+'/remove','POST',{ids:[three.id]}))).removed,0);
+  assert.equal((await expect(call('staff','/'+id+'/remove','POST',{ids:[two.id,three.id]}))).removed,2);
+  assert.deepEqual(await trashOf('member'),[]);
+  assert.equal((await thumb('member',two)).status,404);
+  assert.equal((await expect(call('member','/'+id+'/trash','POST',{ids:[two.id],action:'restore'}))).changed,0);
+  assert.deepEqual(await trashOf('staff'),[two.id,three.id].sort());
+  // Items not in Trash cannot be deleted forever.
+  assert.equal((await expect(call('staff','/'+id+'/trash','POST',{ids:[one.id,two.id],action:'delete'}))).changed,1);
+  await settle();await drainMediaDeletions(env);
+  assert.equal(objects.has('album-'+two.id),false);assert.equal(objects.has('album-'+one.id),true);
+  // With the album itself in Trash its trashed photos are not listed by themselves.
+  await expect(call('staff','/'+id,'DELETE'));
+  assert.deepEqual(await trashOf('staff'),[]);assert.equal((await expect(call('staff'))).trash,1);
+  await expect(call('staff','/'+id+'/restore','POST'));
+  // The cleanup deletes only what has been in Trash for 30 days.
+  const at=db.prepare('SELECT trashed_at FROM shared_album_items WHERE id=?').get(three.id).trashed_at;
+  await pruneAlbumTrash(env,at+30*86400000-1);
+  assert.deepEqual(await trashOf('staff'),[three.id]);
+  await pruneAlbumTrash(env,at+30*86400000);
+  await drainMediaDeletions(env);
+  assert.deepEqual(await trashOf('staff'),[]);assert.equal(objects.has('album-'+three.id),false);
+  assert.equal(db.prepare('SELECT count(*) n FROM shared_album_items').get().n,1);
 });

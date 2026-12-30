@@ -193,7 +193,7 @@ def run(engine):
           expect(o.locator('.album-tile')).to_have_count(0)
           # The contributor removes one of their own photos with Select.
           d2.get_by_role('button',name='Select').click();d2.locator('.album-tile button').first.click()
-          d2.get_by_role('button',name='Remove',exact=True).click();d2.locator('dialog[open]').last.get_by_role('button',name='Remove').click()
+          d2.get_by_role('button',name='Remove',exact=True).click();d2.locator('dialog[open]').last.get_by_role('button',name='Move to Trash').click()
           expect(d2.locator('.album-tile')).to_have_count(2,timeout=15000)
           # The owner's list shows the album with its cover.
           expect(g.get_by_role('button',name='Add photos and videos')).to_be_visible()

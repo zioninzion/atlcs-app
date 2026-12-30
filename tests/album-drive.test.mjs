@@ -102,6 +102,12 @@ test('archiving an album moves its originals to a Drive folder and they still op
   const moved=db.prepare('SELECT drive_id FROM shared_album_drive WHERE key=?').get('album-'+two.id).drive_id;
   await expect(call('staff','/'+id+'/items/'+two.id,'DELETE'));
   await settle();await drainMediaDeletions(env);
+  // In Trash its Drive copy stays, uncounted, until it is deleted for good.
+  await moveAlbumsToDrive(env);
+  assert.ok(!drive.state.deleted.includes(moved));
+  assert.equal((await expect(call('staff','/'+id))).album.archive.moved,2);
+  await expect(call('staff','/'+id+'/trash','POST',{ids:[two.id],action:'delete'}));
+  await settle();await drainMediaDeletions(env);
   await moveAlbumsToDrive(env);
   assert.ok(drive.state.deleted.includes(moved));
   assert.equal(db.prepare('SELECT count(*) n FROM shared_album_drive WHERE key=?').get('album-'+two.id).n,0);

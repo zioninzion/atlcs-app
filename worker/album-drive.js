@@ -4,7 +4,8 @@
 // Each copy is checked against R2 before `shared_album_drive.drive_id` is set and the R2 copy deleted. Previews and
 // display copies stay in R2, so the album opens as before; originals stream from Drive through the Worker with the
 // album's own access checks. Each album folder also gets an album.csv of captions, dates, tags and comments,
-// rewritten at most hourly when it changes. Items removed from the album are deleted from Drive by the same cron.
+// rewritten at most hourly when it changes. Items deleted for good (after their 30 days in Trash) are
+// deleted from Drive by the same cron; items in Trash stay where they are.
 import {RequestError} from './common.js';
 import {cancelDriveSession,driveConnected,driveFetch,google,libraryFolder} from './library-drive.js';
 import {driveHasRoom,r2md5,sendParts,serveDriveFile} from './media-drive.js';
@@ -23,7 +24,7 @@ export const serveAlbumOriginal=(request,env,row,fetcher=fetch)=>serveDriveFile(
 
 // The next item of an archived album still in R2, oldest archive first.
 const candidates=`SELECT i.object_key AS key,i.album_id,i.mime FROM shared_album_items i JOIN shared_albums a ON a.id=i.album_id
-  WHERE a.archived_at IS NOT NULL AND a.trashed_at IS NULL AND NOT EXISTS(SELECT 1 FROM shared_album_drive d WHERE d.key=i.object_key)`;
+  WHERE a.archived_at IS NOT NULL AND a.trashed_at IS NULL AND i.trashed_at IS NULL AND NOT EXISTS(SELECT 1 FROM shared_album_drive d WHERE d.key=i.object_key)`;
 const itemExists='EXISTS(SELECT 1 FROM shared_album_items i WHERE i.object_key=shared_album_drive.key)';
 
 async function findFolder(env,fetcher,parent,key,value){
@@ -141,7 +142,7 @@ export async function albumIndex(db,album){
     db.prepare(`SELECT i.id,i.name,i.mime,i.size,i.width,i.height,i.duration,i.taken_at,i.created_at,i.camera,i.caption,coalesce(p.name,'') AS uploader,d.drive_id
       FROM shared_album_items i LEFT JOIN profiles p ON p.user_id=i.uploader_id
       LEFT JOIN shared_album_drive d ON d.key=i.object_key AND d.drive_id IS NOT NULL
-      WHERE i.album_id=? ORDER BY coalesce(i.taken_at,i.created_at),i.id`).bind(album.id).all(),
+      WHERE i.album_id=? AND i.trashed_at IS NULL ORDER BY coalesce(i.taken_at,i.created_at),i.id`).bind(album.id).all(),
     db.prepare(`SELECT t.item_id,coalesce(p.name,'ACS member') AS name FROM shared_album_tags t JOIN shared_album_items i ON i.id=t.item_id
       LEFT JOIN profiles p ON p.user_id=t.user_id WHERE i.album_id=? ORDER BY t.created_at`).bind(album.id).all(),
     db.prepare(`SELECT c.item_id,coalesce(p.name,'ACS member') AS name,c.body,c.created_at FROM shared_album_comments c JOIN shared_album_items i ON i.id=c.item_id
@@ -201,8 +202,8 @@ export async function archiveState(env,album){
   const [row,total,connected]=await Promise.all([
     db.prepare(`SELECT count(*) FILTER(WHERE d.drive_id IS NOT NULL) AS moved,coalesce(sum(d.size) FILTER(WHERE d.drive_id IS NOT NULL),0) AS bytes,
       count(*) FILTER(WHERE d.drive_id IS NULL AND d.failures>=5 AND d.error IS NOT 'No R2 copy to move') AS failed
-      FROM shared_album_drive d JOIN shared_album_items i ON i.object_key=d.key WHERE d.album_id=?`).bind(album.id).first(),
-    db.prepare('SELECT count(*) AS n FROM shared_album_items WHERE album_id=?').bind(album.id).first(),
+      FROM shared_album_drive d JOIN shared_album_items i ON i.object_key=d.key WHERE d.album_id=? AND i.trashed_at IS NULL`).bind(album.id).first(),
+    db.prepare('SELECT count(*) AS n FROM shared_album_items WHERE album_id=? AND trashed_at IS NULL').bind(album.id).first(),
     driveConnected(env)]);
   return {archivedAt:album.archived_at??null,moved:row.moved,bytes:row.bytes,failed:row.failed,
     waiting:album.archived_at?Math.max(0,total.n-row.moved-row.failed):0,driveConnected:connected,

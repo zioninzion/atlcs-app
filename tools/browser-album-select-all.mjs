@@ -130,7 +130,7 @@ async function run(engine){
     v=await open('Grace Kim',390,true);await v.select.click();
     for(let n=0;n<3;n++)await v.page.locator('.album-tile button').nth(n).click();
     await v.page.screenshot({path:join(shots,`manager-${engine}.png`)});
-    await v.bar.locator('[data-remove-selected]').click();await v.page.locator('dialog[open]').last().getByRole('button',{name:'Remove'}).click();
+    await v.bar.locator('[data-remove-selected]').click();await v.page.locator('dialog[open]').last().getByRole('button',{name:'Move to Trash'}).click();
     await v.bar.waitFor({state:'hidden'});await v.select.click();await v.every.click();await v.count(128);await v.context.close();
     assert.deepEqual(errors.filter(e=>!e.includes('version.json')),[]);
   }finally{await browser?.close();server.kill();rmSync(folder,{recursive:true,force:true});}

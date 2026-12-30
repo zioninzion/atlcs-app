@@ -317,6 +317,14 @@ kbd{display:inline-block;padding:1px 5px;border:1px solid var(--line);border-rad
 .album-trash-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
 .album-trash-row>span:first-child{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
 .album-trash-actions{display:flex;flex-wrap:wrap;gap:8px}
+[data-trash]>section{margin-top:18px}
+.album-trash-group{display:grid;gap:8px}
+.album-trash-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.album-trash-head h3{margin:0;min-width:0;overflow-wrap:anywhere}
+.album-trash-row>span.album-trash-item{display:flex;align-items:center;gap:12px;flex:1 1 220px}
+.album-trash-item>span:last-child{display:grid;gap:2px;min-width:0}
+.album-trash-thumb{flex:none;display:grid;place-items:center;width:56px;height:56px;border-radius:10px;overflow:hidden;background:var(--surface-muted);color:var(--muted)}
+.album-trash-thumb img{width:100%;height:100%;object-fit:cover}
 @media(min-width:650px){.album-list{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:1000px){.album-list{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .album-card{display:flex;flex-direction:column;gap:8px;min-width:0;color:inherit;text-decoration:none;border-radius:12px}
@@ -466,6 +474,7 @@ kbd{display:inline-block;padding:1px 5px;border:1px solid var(--line);border-rad
 dialog.album-viewer{overscroll-behavior:none;padding:0;border:0;background:rgb(14 15 17/var(--dismiss,1));color:#eceef1;overflow:hidden;--viewer-line:#ffffff1f;--viewer-muted:#a9adb5}
 dialog.album-viewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
 dialog.album-viewer::backdrop{background:#000}
+dialog.album-viewer>.notice{top:calc(var(--acs-top-safe) + 72px);bottom:auto;left:50%;right:auto;width:max-content;margin:0;transform:translateX(-50%)}
 .album-viewer-bar{display:flex;align-items:center;gap:2px;padding:max(8px,var(--acs-top-safe,0px)) max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left));background:#0e0f11;border-bottom:1px solid var(--viewer-line);min-width:0;transition:opacity .2s,transform .2s}
 .album-viewer-bar .icon-button{color:inherit;background:transparent;border-color:transparent;min-width:44px;min-height:44px;flex:none}
 .album-viewer-bar .icon-button:hover{background:#ffffff14}

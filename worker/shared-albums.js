@@ -31,11 +31,14 @@ function requireRole(access,role,message){
   return access;
 }
 
+// The chosen cover, unless that photo is in Trash or gone. Restoring the photo makes it the cover again.
+const liveCover='(SELECT c.id FROM shared_album_items c WHERE c.id=a.cover_item_id AND c.album_id=a.id AND c.trashed_at IS NULL) AS live_cover';
+
 // A trashed album answers 404 to everyone; only its Trash routes (`trash`) reach it, for its owner or an administrator.
 async function albumAccess(db,identity,id,{trash=false}={}){
   if(!identity.email)throw new RequestError('Sign in to open shared albums.',401);
   if(!uuid.test(id??''))missing();
-  const album=await db.prepare(`SELECT a.*,m.role AS member_role FROM shared_albums a
+  const album=await db.prepare(`SELECT a.*,${liveCover},m.role AS member_role FROM shared_albums a
     LEFT JOIN shared_album_members m ON m.album_id=a.id AND m.user_id=? WHERE a.id=?`).bind(identity.userId,id).first();
   if(!album||Boolean(album.trashed_at)!==trash)missing();
   const role=identity.admin||album.owner_id===identity.userId?'owner':album.member_role??
@@ -46,7 +49,7 @@ async function albumAccess(db,identity,id,{trash=false}={}){
 
 function meta(album,role,identity){
   return {id:album.id,title:album.title,description:album.description,audience:album.audience,revision:album.revision,
-    cover:album.cover_item_id,createdAt:album.created_at,updatedAt:album.updated_at,role,
+    cover:album.live_cover,createdAt:album.created_at,updatedAt:album.updated_at,role,
     owner:album.owner_id===identity.userId,canUpload:rank[role]>=rank.contributor,canManage:rank[role]>=rank.manager,
     canDelete:role==='owner',archived:Boolean(album.archived_at)};
 }
@@ -58,26 +61,36 @@ const nameOf=value=>{
 const dimension=value=>{const n=Number(value);return Number.isInteger(n)&&n>0&&n<=40000?n:null;};
 const moment=value=>{const n=Number(value);return Number.isSafeInteger(n)&&n>0&&n<4102444800000?n:null;};
 
+// Trashed photos and videos a person may see, restore or delete forever: everything in albums they manage, and elsewhere
+// their own uploads that they removed themselves, so what a manager removed stays removed. Albums in Trash are left out.
+const trashedItems=`FROM shared_album_items i JOIN shared_albums a ON a.id=i.album_id
+  LEFT JOIN shared_album_members m ON m.album_id=a.id AND m.user_id=?1
+  WHERE i.trashed_at IS NOT NULL AND a.trashed_at IS NULL AND (?2=1 OR a.owner_id=?1 OR m.role='manager'
+    OR (i.uploader_id=?1 AND i.trashed_by=?1 AND (m.user_id IS NOT NULL OR (a.audience='community' AND ?3=1))))`;
+const trashViewer=identity=>[identity.userId,Number(Boolean(identity.admin)),Number(Boolean(identity.communityApproved))];
+const trashItemPage=500;
+
 async function listAlbums(db,identity){
   if(!identity.email)throw new RequestError('Sign in to open shared albums.',401);
   const user=identity.userId;
   const {results}=await db.prepare(`SELECT a.id,a.title,a.description,a.audience,a.owner_id,a.updated_at,a.created_at,m.role AS member_role,
       p.name AS owner_name,
-      (SELECT count(*) FROM shared_album_items i WHERE i.album_id=a.id) AS items,
-      (SELECT max(created_at) FROM shared_album_items i WHERE i.album_id=a.id) AS last_added,
+      (SELECT count(*) FROM shared_album_items i WHERE i.album_id=a.id AND i.trashed_at IS NULL) AS items,
+      (SELECT max(created_at) FROM shared_album_items i WHERE i.album_id=a.id AND i.trashed_at IS NULL) AS last_added,
       c.id AS cover_id,c.mime AS cover_mime,c.thumb_key IS NOT NULL AS cover_thumb
     FROM shared_albums a
     LEFT JOIN shared_album_members m ON m.album_id=a.id AND m.user_id=?
     LEFT JOIN profiles p ON p.user_id=a.owner_id
     LEFT JOIN shared_album_items c ON c.id=coalesce(
-      (SELECT id FROM shared_album_items WHERE id=a.cover_item_id AND album_id=a.id),
-      (SELECT id FROM shared_album_items i WHERE i.album_id=a.id AND (i.thumb_key IS NOT NULL OR i.mime LIKE 'image/%') ORDER BY created_at DESC,id DESC LIMIT 1))
+      (SELECT id FROM shared_album_items WHERE id=a.cover_item_id AND album_id=a.id AND trashed_at IS NULL),
+      (SELECT id FROM shared_album_items i WHERE i.album_id=a.id AND i.trashed_at IS NULL AND (i.thumb_key IS NOT NULL OR i.mime LIKE 'image/%') ORDER BY created_at DESC,id DESC LIMIT 1))
     WHERE a.trashed_at IS NULL AND (?=1 OR a.owner_id=? OR m.user_id IS NOT NULL OR (a.audience='community' AND ?=1))
-    ORDER BY coalesce((SELECT max(created_at) FROM shared_album_items i WHERE i.album_id=a.id),a.created_at) DESC,a.id LIMIT 300`)
+    ORDER BY coalesce((SELECT max(created_at) FROM shared_album_items i WHERE i.album_id=a.id AND i.trashed_at IS NULL),a.created_at) DESC,a.id LIMIT 300`)
     .bind(user,Number(Boolean(identity.admin)),user,Number(Boolean(identity.communityApproved))).all();
-  const trash=await db.prepare('SELECT count(*) AS n FROM shared_albums WHERE trashed_at IS NOT NULL AND (?=1 OR owner_id=?)')
-    .bind(Number(Boolean(identity.admin)),user).first().then(row=>row?.n);
-  return json({canCreate:isStaff(identity),trash:trash??0,albums:results.map(row=>{
+  const [albums,items]=await Promise.all([
+    db.prepare('SELECT count(*) AS n FROM shared_albums WHERE trashed_at IS NOT NULL AND (?=1 OR owner_id=?)').bind(Number(Boolean(identity.admin)),user).first(),
+    db.prepare('SELECT count(*) AS n '+trashedItems).bind(...trashViewer(identity)).first()]);
+  return json({canCreate:isStaff(identity),trash:(albums?.n??0)+(items?.n??0),albums:results.map(row=>{
     const role=identity.admin||row.owner_id===user?'owner':row.member_role??'viewer';
     return {id:row.id,title:row.title,description:row.description,audience:row.audience,ownerName:row.owner_name||'',
       items:row.items,lastAdded:row.last_added,createdAt:row.created_at,role,canUpload:rank[role]>=rank.contributor,
@@ -86,16 +99,22 @@ async function listAlbums(db,identity){
   })});
 }
 
-// Albums in Trash that this person may restore: their own, or every one for an administrator.
+// What this person may restore: albums of their own (every one for an administrator), and trashed photos and videos.
 async function listTrash(db,identity){
   if(!identity.email)throw new RequestError('Sign in to open shared albums.',401);
-  const {results}=await db.prepare(`SELECT a.id,a.title,a.trashed_at,coalesce(p.name,'') AS owner_name,coalesce(t.name,'') AS trashed_by,
-      (SELECT count(*) FROM shared_album_items i WHERE i.album_id=a.id) AS items
+  const [{results},{results:items},count]=await Promise.all([db.prepare(`SELECT a.id,a.title,a.trashed_at,coalesce(p.name,'') AS owner_name,coalesce(t.name,'') AS trashed_by,
+      (SELECT count(*) FROM shared_album_items i WHERE i.album_id=a.id AND i.trashed_at IS NULL) AS items
     FROM shared_albums a LEFT JOIN profiles p ON p.user_id=a.owner_id LEFT JOIN profiles t ON t.user_id=a.trashed_by
     WHERE a.trashed_at IS NOT NULL AND (?=1 OR a.owner_id=?) ORDER BY a.trashed_at DESC,a.id LIMIT 300`)
-    .bind(Number(Boolean(identity.admin)),identity.userId).all();
+    .bind(Number(Boolean(identity.admin)),identity.userId).all(),
+  db.prepare(`SELECT i.id,i.album_id,a.title AS album,i.name,i.mime,i.thumb_key IS NOT NULL AS thumb,i.trashed_at,
+      (SELECT name FROM profiles t WHERE t.user_id=i.trashed_by) AS trashed_by ${trashedItems}
+    ORDER BY i.trashed_at DESC,i.id LIMIT ${trashItemPage}`).bind(...trashViewer(identity)).all(),
+  db.prepare('SELECT count(*) AS n '+trashedItems).bind(...trashViewer(identity)).first()]);
   return json({days:trashDays,albums:results.map(row=>({id:row.id,title:row.title,items:row.items,ownerName:row.owner_name,
-    trashedBy:row.trashed_by,trashedAt:row.trashed_at,deletesAt:row.trashed_at+trashDays*day}))});
+    trashedBy:row.trashed_by,trashedAt:row.trashed_at,deletesAt:row.trashed_at+trashDays*day})),
+    itemCount:count.n,items:items.map(row=>({id:row.id,albumId:row.album_id,album:row.album,name:row.name,mime:row.mime,thumb:Boolean(row.thumb),
+      trashedBy:row.trashed_by??'',trashedAt:row.trashed_at,deletesAt:row.trashed_at+trashDays*day}))});
 }
 
 // Deletes an album for good: its items' R2 objects are queued by the item delete trigger, and an archive folder goes from Drive.
@@ -106,11 +125,13 @@ async function deleteForever(env,ctx,album){
   if(ctx?.waitUntil)for(const task of work)ctx.waitUntil(task);else await Promise.all(work);
 }
 
-// Albums whose 30 days in Trash have passed, a few at a time.
+// Albums, photos and videos whose 30 days in Trash have passed, a few at a time. The item delete trigger queues R2 deletion.
 export async function pruneAlbumTrash(env,now=Date.now()){
   const {results}=await env.DB.prepare('SELECT id,archive_folder FROM shared_albums WHERE trashed_at<=? ORDER BY trashed_at LIMIT 10')
     .bind(now-trashDays*day).all();
   for(const album of results)await deleteForever(env,null,album);
+  await env.DB.prepare('DELETE FROM shared_album_items WHERE id IN (SELECT id FROM shared_album_items WHERE trashed_at<=? ORDER BY trashed_at LIMIT 200)')
+    .bind(now-trashDays*day).run();
 }
 
 async function people(db,id,includeViewers){
@@ -145,17 +166,17 @@ async function albumDetail(request,env,identity,access){
   const manager=rank[role]>=rank.manager;
   const [{results},count,owner,list,tagged,requests]=await Promise.all([
     db.prepare(`SELECT ${itemColumns} FROM shared_album_items i LEFT JOIN profiles p ON p.user_id=i.uploader_id
-      WHERE i.album_id=? AND (?='all' OR (?='mine' AND i.uploader_id=?) OR i.mime LIKE ?||'/%')
+      WHERE i.album_id=? AND i.trashed_at IS NULL AND (?='all' OR (?='mine' AND i.uploader_id=?) OR i.mime LIKE ?||'/%')
         AND (?='' OR EXISTS(SELECT 1 FROM shared_album_tags t WHERE t.item_id=i.id AND t.user_id=?))
       ORDER BY ${sortOrders[sort]} LIMIT ? OFFSET ?`).bind(album.id,type,type,identity.userId,type,person,person,pageSize+1,offset).all(),
     offset?null:db.prepare(`SELECT count(*) AS total,count(*) FILTER(WHERE mime LIKE 'image/%') AS photos,
-      count(*) FILTER(WHERE mime LIKE 'video/%') AS videos,count(DISTINCT uploader_id) AS contributors FROM shared_album_items WHERE album_id=?`).bind(album.id).first(),
+      count(*) FILTER(WHERE mime LIKE 'video/%') AS videos,count(DISTINCT uploader_id) AS contributors FROM shared_album_items WHERE album_id=? AND trashed_at IS NULL`).bind(album.id).first(),
     offset?null:db.prepare("SELECT coalesce(name,'') AS name FROM profiles WHERE user_id=?").bind(album.owner_id??'').first(),
     offset?null:people(db,album.id,manager),
     // Everyone tagged in the album, for the People filter.
     offset?null:db.prepare(`SELECT t.user_id,coalesce(p.name,'') AS name,count(*) AS items FROM shared_album_tags t
       JOIN shared_album_items i ON i.id=t.item_id LEFT JOIN profiles p ON p.user_id=t.user_id
-      WHERE i.album_id=? GROUP BY t.user_id ORDER BY coalesce(p.name,'') COLLATE NOCASE LIMIT 300`).bind(album.id).all(),
+      WHERE i.album_id=? AND i.trashed_at IS NULL GROUP BY t.user_id ORDER BY coalesce(p.name,'') COLLATE NOCASE LIMIT 300`).bind(album.id).all(),
     offset||!manager?null:pendingRequests(db,album.id)
   ]);
   const items=results.slice(0,pageSize).map(row=>itemShape(row,identity,manager));
@@ -191,12 +212,12 @@ async function updateAlbum(request,db,identity,access){
   let cover=album.cover_item_id;
   if(body.cover!==undefined){
     cover=body.cover===null?null:String(body.cover);
-    if(cover&&!await db.prepare('SELECT 1 FROM shared_album_items WHERE id=? AND album_id=?').bind(cover,album.id).first())throw new RequestError('That photo is no longer in the album.',404);
+    if(cover&&!await db.prepare('SELECT 1 FROM shared_album_items WHERE id=? AND album_id=? AND trashed_at IS NULL').bind(cover,album.id).first())throw new RequestError('That photo is no longer in the album.',404);
   }
   const result=await db.prepare(`UPDATE shared_albums SET title=?,description=?,audience=?,cover_item_id=?,updated_at=?,revision=revision+1
     WHERE id=? AND revision=?`).bind(title,description,audience,cover,Date.now(),album.id,body.revision).run();
   if(!result.meta.changes)throw new RequestError('Someone else changed this album. Reload it and try again.',409);
-  const next=await db.prepare('SELECT * FROM shared_albums WHERE id=?').bind(album.id).first();
+  const next=await db.prepare(`SELECT a.*,${liveCover} FROM shared_albums a WHERE a.id=?`).bind(album.id).first();
   return json({album:meta(next,access.role,identity)});
 }
 
@@ -643,6 +664,9 @@ async function itemRoute(request,env,ctx,identity,access,itemId,action){
   if(!uuid.test(itemId??''))throw new RequestError('Photo not found.',404);
   const item=await db.prepare('SELECT * FROM shared_album_items WHERE id=? AND album_id=?').bind(itemId,access.album.id).first();
   if(!item)throw new RequestError('Photo not found.',404);
+  // In Trash an item only shows its preview, to the people who may restore it.
+  if(item.trashed_at&&!(request.method==='GET'&&!action&&new URL(request.url).searchParams.get('size')==='thumb'&&new URL(request.url).searchParams.get('trash')==='1'
+    &&await db.prepare('SELECT 1 '+trashedItems+' AND i.id=?4').bind(...trashViewer(identity),item.id).first()))throw new RequestError('Photo not found.',404);
   const mine=item.uploader_id===identity.userId,manager=rank[access.role]>=rank.manager;
   if(['social','reaction','comments','tags'].includes(action))return socialRoute(request,env,ctx,identity,access,item,action);
   if(['GET','HEAD'].includes(request.method)&&!action){
@@ -734,27 +758,37 @@ async function itemRoute(request,env,ctx,identity,access,itemId,action){
   }
   if(request.method==='DELETE'&&!action){
     if(!mine&&!manager)throw new RequestError('Only the person who added this or an album manager can remove it.',403);
-    await db.batch([db.prepare('UPDATE shared_albums SET cover_item_id=NULL WHERE id=? AND cover_item_id=?').bind(access.album.id,item.id),
-      db.prepare('DELETE FROM shared_album_items WHERE id=?').bind(item.id)]);
-    ctx?.waitUntil?.(drainMediaDeletions(env));
+    await db.prepare('UPDATE shared_album_items SET trashed_at=?,trashed_by=? WHERE id=? AND trashed_at IS NULL').bind(Date.now(),identity.userId,item.id).run();
     return json({ok:true});
   }
   throw new RequestError('Invalid method.',405);
 }
 
-async function removeMany(request,env,ctx,identity,access){
+async function chosenItems(request,verb){
   const body=await payload(request,40000);
-  if(!Array.isArray(body.ids)||!body.ids.length||body.ids.length>500||body.ids.some(id=>!uuid.test(id??'')))throw new RequestError('Choose up to 500 items to remove.');
-  const db=env.DB,manager=rank[access.role]>=rank.manager;
-  const result=await db.batch([
-    db.prepare('UPDATE shared_albums SET cover_item_id=NULL WHERE id=? AND cover_item_id IN (SELECT value FROM json_each(?))').bind(access.album.id,JSON.stringify(body.ids)),
-    db.prepare(`DELETE FROM shared_album_items WHERE album_id=? AND id IN (SELECT value FROM json_each(?)) AND (?=1 OR uploader_id=?)`)
-      .bind(access.album.id,JSON.stringify(body.ids),Number(manager),identity.userId)]);
-  ctx?.waitUntil?.(drainMediaDeletions(env));
-  return json({removed:result[1].meta.changes});
+  if(!Array.isArray(body.ids)||!body.ids.length||body.ids.length>500||body.ids.some(id=>!uuid.test(id??'')))throw new RequestError('Choose up to 500 items to '+verb+'.');
+  return {body,ids:JSON.stringify(body.ids)};
+}
+// Removed items wait in Trash for 30 days, hidden from the album, before pruneAlbumTrash deletes them.
+async function removeMany(request,db,identity,access){
+  const {ids}=await chosenItems(request,'remove'),manager=rank[access.role]>=rank.manager;
+  const result=await db.prepare(`UPDATE shared_album_items SET trashed_at=?,trashed_by=? WHERE album_id=? AND trashed_at IS NULL
+    AND id IN (SELECT value FROM json_each(?)) AND (?=1 OR uploader_id=?)`)
+    .bind(Date.now(),identity.userId,access.album.id,ids,Number(manager),identity.userId).run();
+  return json({removed:result.meta.changes});
+}
+// Restores trashed items to their place in the album, or deletes them forever.
+async function trashMany(request,env,ctx,identity,access){
+  const {body,ids}=await chosenItems(request,'restore or delete');
+  if(!['restore','delete'].includes(body.action))throw new RequestError('Choose whether to restore or delete.');
+  const chosen='id IN (SELECT i.id '+trashedItems+' AND i.album_id=?4 AND i.id IN (SELECT value FROM json_each(?5)))';
+  const result=await env.DB.prepare((body.action==='restore'?'UPDATE shared_album_items SET trashed_at=NULL,trashed_by=NULL WHERE ':'DELETE FROM shared_album_items WHERE ')+chosen)
+    .bind(...trashViewer(identity),access.album.id,ids).run();
+  if(body.action==='delete')ctx?.waitUntil?.(drainMediaDeletions(env));
+  return json({changed:result.meta.changes});
 }
 
-// /api/albums[/<album>[/people|/remove|/archive|/items[/<item>[/thumb|/display|/social|/reaction|/comments|/tags]]|/uploads[/<upload>[/complete]]]]
+// /api/albums[/<album>[/people|/remove|/trash|/archive|/items[/<item>[/thumb|/display|/social|/reaction|/comments|/tags]]|/uploads[/<upload>[/complete]]]]
 export async function sharedAlbums(request,env,ctx,identity){
   const [, , ,id,section,sub,action]=new URL(request.url).pathname.split('/');
   const db=env.DB,method=request.method;
@@ -807,7 +841,8 @@ export async function sharedAlbums(request,env,ctx,identity){
     if(method==='PUT')return changePeople(request,env,ctx,identity,access);
     throw new RequestError('Invalid method.',405);
   }
-  if(section==='remove'&&method==='POST')return removeMany(request,env,ctx,identity,access);
+  if(section==='remove'&&method==='POST')return removeMany(request,db,identity,access);
+  if(section==='trash'&&method==='POST')return trashMany(request,env,ctx,identity,access);
   if(section==='archive'&&method==='PUT'){
     requireRole(access,'owner','Only the album owner or an administrator can archive the album.');
     return json({archive:await setArchived(env,identity,access.album,(await payload(request)).archive)});

@@ -1471,6 +1471,13 @@
       "when": 1796120001800,
       "tag": "0211_message_outlines",
       "breakpoints": true
+    },
+    {
+      "idx": 210,
+      "version": "6",
+      "when": 1796120001900,
+      "tag": "0212_album_item_trash",
+      "breakpoints": true
     }
   ]
 }

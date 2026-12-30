@@ -1,5 +1,5 @@
 import {api} from '../api.js';
-import {esc,icon,iconButton,notice,confirmAction,showDialog,openShareLink,get,put} from '../ui.js';
+import {esc,icon,iconButton,notice,releaseNotice,confirmAction,showDialog,openShareLink,get,put} from '../ui.js';
 import {jsonRequest,protectInput,protectDialog} from './forms.js';
 import {zoomStage} from './zoom-stage.js';
 import {photoLibrary,fetchFile,canShareFiles,shareFiles,shareLimit} from './save-to-photos.js';
@@ -290,7 +290,7 @@ export function openAlbumViewer(host,{album,items,index,opener,onCaption,onRemov
     panel.querySelector('[data-save-photos]')?.addEventListener('click',()=>{void saveToPhotos(entry);});
     syncSave(entry);
     panel.querySelector('[data-remove]')?.addEventListener('click',async()=>{
-      if(!await confirmAction('Remove “'+(entry.caption||entry.name)+'” from the album? This deletes it for everyone and cannot be undone.',{label:'Remove',danger:true}))return;
+      if(!await confirmAction('Remove “'+(entry.caption||entry.name)+'” from the album? It moves to Trash and is hidden from everyone. You can restore it for 30 days; after that it is deleted.',{label:'Move to Trash',danger:true}))return;
       try{
         await onRemove(entry);
         const remaining=list();
@@ -1045,9 +1045,10 @@ export function openAlbumViewer(host,{album,items,index,opener,onCaption,onRemov
     player?.destroy();zoom?.destroy();listening.abort();
     for(const record of files.values()){record.abort.abort();if(record.url)URL.revokeObjectURL(record.url);}
     files.clear();
-    dialog.remove();onRoute?.(null);
+    releaseNotice(dialog);dialog.remove();onRoute?.(null);
     if(opener?.isConnected)opener.focus({preventScroll:true});
   },{once:true});
+  dialog.insertAdjacentHTML('beforeend','<div class="notice" role="status" hidden></div>');
   host.append(dialog);showDialog(dialog);
   void show(index);
   find('[data-close]').focus({preventScroll:true});
