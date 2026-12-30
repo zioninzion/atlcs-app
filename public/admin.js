@@ -584,7 +584,7 @@ const adminGuideCopy={
   backups:'Check the most recent verified backup and any reported failures. This is a status view, not a restore tool.'
 };
 export function renderAdmin(view,onChange) {
-  view.innerHTML=heading('Admin Panel')+'<div class="admin-top-actions"><button class="button outline" type="button" data-open-admin-guide hidden>'+icon('book')+' Admin guide</button><button class="button outline admin-refresh" type="button" data-admin-refresh hidden>Refresh admin data</button></div><div data-admin aria-busy="true"><p role="status">Checking access…</p><div class="admin-loading-skeleton"><span></span><span></span><span></span></div></div>';
+  view.innerHTML='<div class="admin-page-head">'+heading('Admin Panel')+'<button class="button outline" type="button" data-open-admin-guide hidden>'+icon('book')+' Admin guide</button></div><div class="admin-top-actions"><button class="button outline admin-refresh" type="button" data-admin-refresh hidden>Refresh admin data</button></div><div data-admin aria-busy="true"><p role="status">Checking access…</p><div class="admin-loading-skeleton"><span></span><span></span><span></span></div></div>';
   const area=view.querySelector('[data-admin]');
   const refresh=view.querySelector('[data-admin-refresh]');
   const guide=view.querySelector('[data-open-admin-guide]');

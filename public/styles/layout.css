@@ -452,6 +452,10 @@ body[data-page=glimmers] #view-after{max-width:720px}
 .section-head [data-autoplay]{min-height:44px}
 .collection-editor-entries{padding:0;margin:0}
 .collection-editor-entries .list-row{grid-template-columns:minmax(0,1fr) auto}
+.admin-page-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:2px 0 12px}
+.admin-page-head .page-heading{flex:1 1 auto;margin:0}
+.admin-page-head>.button{flex:none;margin-left:auto}
+@media(max-width:374px){.admin-page-head .page-heading h1{font-size:1.6rem}}
 .admin-top-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
 .admin-top-actions:not(:has(> :not([hidden]))){display:none}
 .admin-guide-invitation{margin-bottom:14px;padding:14px;display:grid;gap:8px}
