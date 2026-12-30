@@ -41,7 +41,7 @@ async function reuseUnchanged(cache,paths,hashes){
   return [...left];
 }
 async function fillAccountFiles(cache,hashes){
-  const paths=shellFiles.filter(accountAsset);
+  const paths=shellFiles.filter(path=>accountAsset(path)&&!STAFF_SHELL.has(path));
   const missing=(await Promise.all(paths.map(async path=>(await cache.match(path))?null:path))).filter(Boolean);
   const download=await reuseUnchanged(cache,missing,hashes===undefined?await releaseHashes():hashes);
   await cache.addAll(download.map(path=>new Request(new URL(path,self.location.href),{cache:'reload',redirect:'error'})));
