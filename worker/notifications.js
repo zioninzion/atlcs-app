@@ -217,7 +217,7 @@ export async function sendTargetedNotice(env,category,scope,message,id,now=Date.
   const directUnread=directCursor?' AND EXISTS(SELECT 1 FROM direct_messages WHERE conversation_id=? AND id=? AND read_at IS NULL AND deleted_at IS NULL)':'';
   const directParams=directCursor?[scope.directId,Number(directCursor)]:[];
   const nonce=crypto.randomUUID();
-  const emailCategory=category==='reading'?'reading':id.startsWith('group-request:')?'requests':id.startsWith('group-approved:')?'invitations':null;
+  const emailCategory=scope.emailCategory??(category==='reading'?'reading':id.startsWith('group-request:')?'requests':id.startsWith('group-approved:')?'invitations':null);
   const [claim,inbox]=await env.DB.batch([
     env.DB.prepare('INSERT OR IGNORE INTO notification_claims VALUES (?,?,?,?) RETURNING id').bind(id,now,scope.user,nonce),
     env.DB.prepare(`INSERT OR IGNORE INTO notification_inbox
