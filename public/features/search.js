@@ -53,6 +53,15 @@ function remember(query){
   if(term)put(recentKey,[term,...recent().filter(value=>value!==term)].slice(0,6));
 }
 
+// #search/<words> opens app search with those words, so other apps and scripts can link to a search.
+export function searchLink(hash){
+  const match=/^#search(?:\/(.*))?$/.exec(hash??'');
+  if(!match)return null;
+  let words=match[1]??'';
+  try{words=decodeURIComponent(words);}catch{/* A stray % is searched as typed. */}
+  return words.trim().slice(0,500);
+}
+
 export function createSearch({dialog,input,target,localItems,refreshLocalItems,bibleSearch=(query,options)=>import('./bible.js').then(m=>m.searchBible(query,options))}) {
   let generation=0,timer,controller;
   let refreshSongResults,focusFirst=false,searchWork,activation=0,localWork,lastLocalRefresh=0;
@@ -70,6 +79,18 @@ export function createSearch({dialog,input,target,localItems,refreshLocalItems,b
     if(globalThis.document?.activeElement!==input){focusFirst=false;return;}
     const first=links()[0];
     if(first){focusFirst=false;focusResult(first);}
+  }
+  // Results arrive in stages, so wait for the current search before choosing the first one.
+  function focusFirstWhenReady(){
+    focusFirst=false;
+    if(timer!==null&&timer!==undefined)searchWork=search();
+    const token=generation,selection=++activation;
+    void Promise.resolve(searchWork).then(()=>{
+      if(selection===activation&&token===generation&&dialog.open&&globalThis.document?.activeElement===input){
+        const first=links()[0];
+        if(first)focusResult(first);
+      }
+    });
   }
   function render(items,status=''){
     const focused=globalThis.document?.activeElement;
@@ -197,31 +218,14 @@ export function createSearch({dialog,input,target,localItems,refreshLocalItems,b
     if(event.target===input&&event.key==='Enter'){
       event.preventDefault();
       if(event.repeat)return;
-      focusFirst=false;
-      if(timer!==null&&timer!==undefined)searchWork=search();
-      const token=generation,selection=++activation;
-      void Promise.resolve(searchWork).then(()=>{
-        if(selection===activation&&token===generation&&dialog.open&&globalThis.document?.activeElement===input){
-          const first=links()[0];
-          if(first)focusResult(first);
-        }
-      });
+      focusFirstWhenReady();
       return;
     }
     if(event.target===input&&event.key==='ArrowDown'){
       event.preventDefault();
       if(!input.value.trim()){
         focusFirst=true;focusRequestedResult();
-      }else{
-        focusFirst=false;
-        if(timer!==null&&timer!==undefined)searchWork=search();
-        const token=generation,selection=++activation;
-        void Promise.resolve(searchWork).then(()=>{
-          if(selection===activation&&token===generation&&dialog.open&&globalThis.document?.activeElement===input){
-            const first=links()[0];if(first)focusResult(first);
-          }
-        });
-      }
+      }else focusFirstWhenReady();
       return;
     }
     if(!keyboardShortcutsEnabled()&&event.key.length===1)return;
@@ -240,5 +244,13 @@ export function createSearch({dialog,input,target,localItems,refreshLocalItems,b
   globalThis.window?.addEventListener('acs-account-content',event=>{
     if(event.detail==='song'&&dialog.open)void refreshSongResults?.();
   });
-  return {open(){focusFirst=false;if(!dialog.open)showDialog(dialog);searchWork=search();input.focus({preventScroll:true});}};
+  return {open(){focusFirst=false;if(!dialog.open)showDialog(dialog);searchWork=search();input.focus({preventScroll:true});},
+    openWith(words){
+      if(!dialog.open)showDialog(dialog);
+      input.value=words;
+      input.focus({preventScroll:true});
+      // The same event as typing also shows the clear button; the focus step below starts the search at once.
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      if(words)focusFirstWhenReady();
+    }};
 }

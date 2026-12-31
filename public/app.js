@@ -1,5 +1,5 @@
 import {bindPersonalActions} from './features/personal-library.js';
-import {createSearch} from './features/search.js';
+import {createSearch,searchLink} from './features/search.js';
 import {syncPreferences,startSync} from './preference-sync.js';
 import {migrateReadingStorage,offerGuestReadingImport} from './features/reading-storage.js';
 import {startContentSync} from './account-content.js';
@@ -466,6 +466,14 @@ window.addEventListener('acs-account-scope-changed',releaseRouteCover);
 window.addEventListener('acs-staff-access',event=>{if(!event.detail)releaseRouteCover();});
 async function navigate({destination,replaceHistory=false,focus=false,autoplay=false,restoreScroll=false,openChatDraft=false,glimmerIds,glimmerAuthors,glimmerDirection,waitForRender=false,searchPhrase}={}) {
   if (morningRevivalActive||navigationPending) return;
+  const words=searchLink(destination??location.hash);
+  if(words!==null){
+    // Search opens over the current page. Its link leaves the address, so Back and reload do not search again.
+    if(!destination||!route)window.history.replaceState(null,'','#'+(route??'home'));
+    if(!route)await navigate();
+    search.openWith(words);
+    return;
+  }
   destination=canonicalGlimmerRoute(destination);
   if(!destination&&canonicalGlimmerRoute(location.hash)!==location.hash)window.history.replaceState(window.history.state,'',canonicalGlimmerRoute(location.hash));
   const startHash=location.hash;

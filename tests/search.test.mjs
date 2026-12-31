@@ -110,3 +110,13 @@ test('Bible link lookup preserves the linked translation and nonconsecutive vers
  assert.deepEqual(await searchBible('#bible/kjv/42/999/1',{load}),{items:[],unavailable:false});
  assert.deepEqual(await searchBible('#bible/kjv/42/3/999',{load}),{items:[],unavailable:false});
 });
+
+test('search links carry their words, and only #search addresses count',async()=>{
+ const {searchLink}=await import('../public/features/search.js');
+ assert.equal(searchLink('#search/john%203%3A12'),'john 3:12');
+ assert.equal(searchLink('#search/this%20and%2For%20%23that%20%26%20more'),'this and/or #that & more');
+ assert.equal(searchLink('#search/100% sure'),'100% sure');
+ assert.equal(searchLink('#search'),'');
+ assert.equal(searchLink('#search/'+'a'.repeat(600)).length,500);
+ for(const other of ['','#home','#searching','#songs/search/x',undefined])assert.equal(searchLink(other),null);
+});
