@@ -63,6 +63,13 @@ test('installed app badge mirrors unread count and clears on read or access loss
   vm.runInNewContext(unreadCode, {document,navigator,window:{addEventListener:(n,f)=>win[n]=f},Date,api:async()=>{if(denied)throw Object.assign(Error('denied'),{status:403});return {total};},setInterval(){}});
   await flush();total=0;win['acs-messages-read']();await flush();total=2;win['acs-messages-read']();await flush();denied=true;win['acs-messages-read']();await flush();assert.deepEqual(values,[4,0,2,0]);
 });
+test('changing a to-do refreshes the installed app badge at once',async()=>{
+  const win={},values=[];let deviceTotal=3;
+  const document={hidden:false,querySelector:()=>({append(){},setAttribute(){}}),createElement:()=>({}),addEventListener(){}};
+  const navigator={onLine:true,setAppBadge:async n=>values.push(n)};
+  vm.runInNewContext(unreadCode, {document,navigator,window:{addEventListener:(n,f)=>win[n]=f},Date,api:async()=>({total:1,notifications:1,deviceTotal}),setInterval(){}});
+  await flush();deviceTotal=2;win['acs-todos-changed']();await flush();assert.deepEqual(values,[3,2]);
+});
 test('background message push updates native badge from authenticated unread API without an open window',async()=>{
   const handlers={},values=[],notifications=[];let status=200,total=7;
   const self={location:{href:'https://example.test/sw.js?v=test'},navigator:{setAppBadge:async n=>values.push(n),clearAppBadge:async()=>values.push(0)},addEventListener:(name,fn)=>handlers[name]=fn,registration:{showNotification:async(...args)=>notifications.push(args)},clients:{matchAll:async()=>[]}};

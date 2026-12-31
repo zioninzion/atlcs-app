@@ -1416,17 +1416,25 @@ test('staff share one to-do list and stale changes cannot replace another staff 
     const task=await created.json(),path='todos/'+task.id;
     assert.equal((await request('staff','todos','POST',data)).status,200);
     assert.deepEqual(await (await request('otherStaff','todos')).json(),[task]);
+    const appIcon=async who=>(await (await request(who,'../notification-unread')).json()).deviceTotal;
+    const quiet=await appIcon('member');
     assert.deepEqual(await badges('staff'),{mine:1,others:0});
     assert.deepEqual(await badges('otherStaff'),{mine:0,others:1});
+    // The app icon adds only the person's own due to-dos to their unread count.
+    const [mine,others]=[await appIcon('staff'),await appIcon('otherStaff')];
     const update=async (revision,assignee_id,due_at)=>(await request('staff',path,'PUT',{revision,assignee_id,due_at})).json();
     const later=await update(task.revision,accounts.otherStaff.id,Date.now()+90000000);
     assert.deepEqual(await badges('staff'),{mine:0,others:0});
+    assert.equal(await appIcon('staff'),mine-1);
     const overdue=await update(later.revision,accounts.otherStaff.id,Date.now()-60000);
     assert.deepEqual(await badges('otherStaff'),{mine:1,others:0});
+    assert.equal(await appIcon('otherStaff'),others+1);
+    assert.equal(await appIcon('member'),quiet);
     assert.equal((await request('staff',path,'PUT',{revision:overdue.revision,done:true})).status,403);
     const completed=await (await request('otherStaff',path,'PUT',{revision:overdue.revision,done:true})).json();
     assert.equal(completed.done,1);
     assert.deepEqual(await badges('otherStaff'),{mine:0,others:0});
+    assert.equal(await appIcon('otherStaff'),others);
     assert.equal((await request('staff',path,'DELETE',{revision:task.revision})).status,409);
     assert.equal((await request('staff',path,'PUT',{revision:completed.revision,done:false})).status,403);
     const reopened=await (await request('otherStaff',path,'PUT',{revision:completed.revision,done:false})).json();

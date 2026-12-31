@@ -7,6 +7,8 @@ import {pushDefaults,pushCategories,pushOptions,adminPushCategories} from './pus
 import { maxRevivalLock } from '../public/quiet-hours.js';
 import { canonicalTeamRoute } from '../public/team-routes.js';
 import { quietHoursFor } from './quiet-hours.js';
+import {isStaff} from './roles.js';
+import {dueTodoCounts} from './staff-todo-counts.js';
 
 const communityManager=identity=>identity.admin||identity.roles?.includes('community_manager');
 export const communityInboxFilter=identity=>identity.admin?'':` AND path NOT GLOB '#admin/messages*' AND path NOT GLOB '#admin/feedback*' AND NOT (path='#admin' AND title='New feedback')`+
@@ -45,12 +47,15 @@ export async function unreadCounts(db,identity,handle='notification-unread'){
         WHERE u.user_id=? AND m.user_id<>? AND m.deleted_at IS NULL AND m.id>COALESCE(r.last_id,0)) AS groups`;
     const inboxCounts=`COUNT(*) AS notifications,COUNT(DISTINCT CASE WHEN path GLOB '#announcements/*' THEN path END) AS announcements,
       COUNT(CASE WHEN path NOT GLOB '#messages*' AND path NOT GLOB '#direct-message/*' THEN 1 END) AS other`;
-    const counts=await db.prepare('SELECT '+(community?messageCounts:'0 AS direct,0 AS groups')+
+    const unread=db.prepare('SELECT '+(community?messageCounts:'0 AS direct,0 AS groups')+
       (handle==='notification-unread'?','+inboxCounts+' FROM notification_inbox WHERE user_id=? AND read_at IS NULL'+visibleInboxFilter(identity):''))
       .bind(...(community?[user,user,user,user,user]:[]),...(handle==='notification-unread'?[user,...inboxVisibilityTimes()]:[])).first();
+    // The app icon also counts the person's own due to-dos, like the Team tab.
+    const [counts,todos]=await Promise.all([unread,
+      handle==='notification-unread'&&isStaff(identity)?dueTodoCounts(db,user):{mine:0}]);
     const total=counts.direct+counts.groups;
     if(handle==='message-unread') return {direct:counts.direct,groups:counts.groups,total};
-    return {total,announcements:counts.announcements,notifications:counts.notifications,deviceTotal:total+counts.other};
+    return {total,announcements:counts.announcements,notifications:counts.notifications,deviceTotal:total+counts.other+todos.mine};
 }
 
 export async function notificationSettingsRoute(request,env,ctx,identity,handle,id,action) {

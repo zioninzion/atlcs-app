@@ -1,6 +1,7 @@
 import {populateStaffTimesheets} from './staff-onboarding.js';
 import {staffNoticeWrite,staffStartedSql} from './staff-notifications.js';
 import {staffCoordRoute} from './staff-coord.js';
+import {dueTodoCounts,projectTasksSql} from './staff-todo-counts.js';
 import {RequestError} from './common.js';
 import {groupId,payload,short} from './http.js';
 import {canManage,isStaff,isStaffCoach,requireManagement,staffRoleKeys} from './roles.js';
@@ -1050,20 +1051,9 @@ async function handleStaffRoute(request,db,identity,notify){
   }
   if(route==='todos'&&!b){
     const fields='id,title,done,revision,assignee_id,due_at';
-    const projectTasks=`SELECT t.id,t.text AS title,t.done_at IS NOT NULL AS done,t.assignee_id,t.assignee_name,
-      t.due_date,t.revision,p.id AS project_id,p.title AS project_title FROM staff_coord_tasks t
-      JOIN staff_coord_projects p ON p.id=t.project_id WHERE t.deleted_by IS NULL AND p.archived_at IS NULL`;
-    if(method==='GET'&&a==='badges'){
-      const counts=await one(db,`SELECT COUNT(CASE WHEN assignee_id=? THEN 1 END) AS mine,
-        COUNT(CASE WHEN assignee_id<>? THEN 1 END) AS others FROM staff_todos
-        WHERE deleted_by IS NULL AND done=0 AND due_at<=?`,user,user,Date.now()+86400000);
-      const projectCounts=await one(db,`SELECT count(CASE WHEN assignee_id=? THEN 1 END) AS mine,
-        count(CASE WHEN assignee_id<>? OR assignee_name IS NOT NULL THEN 1 END) AS others FROM (${projectTasks})
-        WHERE done=0 AND due_date<=?`,user,user,staffDay().date);
-      return response({mine:counts.mine+projectCounts.mine,others:counts.others+projectCounts.others});
-    }
+    if(method==='GET'&&a==='badges')return response(await dueTodoCounts(db,user));
     if(method==='GET'&&!a){
-      const [standalone,projects]=await Promise.all([all(db,`SELECT ${fields} FROM staff_todos WHERE deleted_by IS NULL ORDER BY done,due_at,id`),all(db,projectTasks)]);
+      const [standalone,projects]=await Promise.all([all(db,`SELECT ${fields} FROM staff_todos WHERE deleted_by IS NULL ORDER BY done,due_at,id`),all(db,projectTasksSql)]);
       return response([...standalone,...projects]);
     }
     async function assignment(data){

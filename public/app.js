@@ -100,6 +100,7 @@ window.addEventListener('acs-native-open',event=>{
 });
 window.addEventListener('acs-messages-read',()=>refreshMessageBadge(true,true));
 window.addEventListener('acs-announcements-read',()=>refreshMessageBadge(true,true));
+window.addEventListener('acs-todos-changed',()=>refreshMessageBadge(true,true));
 window.addEventListener('online',()=>refreshMessageBadge(true,true));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshMessageBadge(true);});
 window.addEventListener('focus',()=>refreshMessageBadge(true));
