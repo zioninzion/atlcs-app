@@ -24,6 +24,7 @@ export async function timesheetCalendar(db,token,method){
   if(method==='HEAD')return new Response(null,{headers});
   const {results}=await db.prepare(`SELECT e.id,e.date,e.start_minute,e.end_minute,e.updated_at,e.revision,
     COALESCE(NULLIF(e.title,''),c.name,'Timesheet activity') AS summary FROM staff_schedule_entries e
+    JOIN staff_terms t ON t.id=e.term_id AND t.active=1
     LEFT JOIN staff_categories c ON c.id=e.category_id WHERE e.user_id=? ORDER BY e.date,e.start_minute,e.id`).bind(owner.user_id).all();
   const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//ACS//Staff Timesheet//EN','X-WR-CALNAME:ACS Timesheet',
     'BEGIN:VTIMEZONE','TZID:America/New_York','BEGIN:DAYLIGHT','DTSTART:20070311T020000','TZOFFSETFROM:-0500','TZOFFSETTO:-0400',

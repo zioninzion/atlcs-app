@@ -1464,6 +1464,13 @@ test('personal timesheet subscription follows saved entries, overnight times, st
     assert.doesNotMatch(body,/otherStaff|private note/);
     db.prepare("UPDATE staff_entries SET title='Renamed' WHERE user_id=?").run(accounts.staff.id);
     assert.match(await (await feed()).text(),/SUMMARY:Renamed/);
+    // Like the timesheet, the feed leaves out terms that are not active.
+    db.prepare('UPDATE staff_terms SET active=0 WHERE id=?').run(term.id);
+    const inactive=await feed();
+    assert.equal(inactive.status,200);
+    assert.doesNotMatch(await inactive.text(),/BEGIN:VEVENT/);
+    db.prepare('UPDATE staff_terms SET active=1 WHERE id=?').run(term.id);
+    assert.match(await (await feed()).text(),/SUMMARY:Renamed/);
     db.prepare("DELETE FROM account_roles WHERE user_id=?").run(accounts.staff.id);
     assert.equal((await feed()).status,404);
     db.prepare("INSERT INTO account_roles VALUES(?,'staff')").run(accounts.staff.id);
