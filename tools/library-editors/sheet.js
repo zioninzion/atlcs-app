@@ -8,6 +8,7 @@ import sort from '@univerjs/preset-sheets-sort/locales/en-US';
 import '@univerjs/preset-sheets-core/lib/index.css';
 import '@univerjs/preset-sheets-filter/lib/index.css';
 import '@univerjs/preset-sheets-sort/lib/index.css';
+import {dateKind,serialText,textSerial,strayTime,minuteFormula,addsTo} from '../../public/sheet-dates.js';
 // Phones get Univer's mobile workbench: a finger drag scrolls instead of selecting, pinch zooms,
 // selections have handles and the toolbar opens as a drawer. Tablets and computers keep the desktop one.
 // The app window's shorter side is under 600px on a phone in either orientation; iPads are wider.
@@ -124,18 +125,28 @@ function touchGestures(root,api,book){
 
 // Normalize user cells into the existing ACS row model. Keep formatting separate
 // so simultaneous edits of different cells still merge by row and column.
-function input(value){
+// Text such as "08:00" in a cell with a date or time format becomes the number behind it, so formulas can use it.
+function input(value,kind){
+  const serial=kind?textSerial(value):null;
+  if(serial!==null)return {v:serial,t:2};
   if(value.startsWith('='))return {f:value};
   if(value!==''&&Number.isFinite(Number(value))&&String(Number(value))===value)return {v:Number(value),t:2};
   return {v:value,t:1};
 }
 // The first sheet keeps the original `rows` and `grid`, so older readers still see it. Others are in `sheets`.
 export const W=52,H=1000;
-const sheetData=(id,name,rows,grid={})=>{
+const patternOf=(s,styles)=>(typeof s==='string'?styles?.[s]:s)?.n?.pattern;
+const kindOf=(s,styles)=>dateKind(patternOf(s,styles));
+// `styles` are the workbook's shared ones; a time of day from an older import gets a time format there.
+const sheetData=(id,name,rows,grid={},styles={})=>{
   const cellData={};
   rows.forEach((line,r)=>line.forEach((value,c)=>{
-    const s=grid.format?.[r]?.[c];
-    if(value||s!=null)(cellData[r]??={})[c]={...input(value),s};
+    let s=grid.format?.[r]?.[c];
+    if(strayTime(value)&&patternOf(s,styles)==='yyyy-mm-dd hh:mm'){
+      const time={...(typeof s==='string'?styles[s]:s),n:{pattern:'h:mm AM/PM'}};
+      if(typeof s==='string')styles[s+='-time']=time;else s=time;
+    }
+    if(value||s!=null)(cellData[r]??={})[c]={...input(value,kindOf(s,styles)),s};
   }));
   return {id,name,rowCount:H,columnCount:W,cellData,columnData:grid.columns||{},rowData:grid.heights||{},mergeData:grid.merges||[],freeze:grid.freeze};
 };
@@ -148,11 +159,11 @@ function mount(content,editable,changed,select){
     });
   });
   const {rows,grid={}}=content,extra=content.sheets??[];
-  const sheets={main:sheetData('main',content.sheet||'Sheet 1',rows,grid)};
-  for(const tab of extra)sheets[tab.id]=sheetData(tab.id,tab.name,tab.rows,tab.grid);
   // Styles are shared by every sheet in a workbook.
   const styles=Object.assign({},...extra.map(tab=>tab.grid?.styles||{}),grid.styles||{});
-  const book=api.createWorkbook({id:'acs',name:'Team Library',sheetOrder:['main',...extra.map(tab=>tab.id)],sheets,styles,
+  const sheets={main:sheetData('main',content.sheet||'Sheet 1',rows,grid,styles)};
+  for(const tab of extra)sheets[tab.id]=sheetData(tab.id,tab.name,tab.rows,tab.grid,styles);
+  const book=api.createWorkbook({id:'acs',name:'Team Library',locale:LocaleType.EN_US,sheetOrder:['main',...extra.map(tab=>tab.id)],sheets,styles,
     resources:[...(grid.filters||[])]});
   const sheetIndex=()=>book.getSheets().findIndex(tab=>tab.getSheetId()===book.getActiveSheet().getSheetId());
   if(!editable)book.setEditable(false);
@@ -179,19 +190,43 @@ function mount(content,editable,changed,select){
     range=event.selections[0];
     if(range)select({field:'cell',index:sheetIndex(),start:range.startRow*W+range.startColumn,end:range.endRow*W+range.endColumn});
   });
+  // =A3+30 under a time means 30 minutes. The typed formula is rewritten before Univer stores it, and a cell without a
+  // number format takes the date or time format of the cell its formula adds to, as in Google Sheets.
+  const minutes=api.addEvent(api.Event.BeforeCommandExecute,({id,params})=>{
+    const value=params?.value;
+    if(updating||!editable||id!=='sheet.command.set-range-values'||typeof value?.f!=='string')return;
+    const tab=book.getActiveSheet(),formatOf=name=>tab.getRange(name).getNumberFormat();
+    value.f=minuteFormula(value.f,name=>{const kind=dateKind(formatOf(name));return Boolean(kind?.time&&!kind.date);});
+    const from=addsTo(value.f),{startRow,startColumn}=params.range??{};
+    if(!from||startRow===undefined||tab.getRange(startRow,startColumn).getNumberFormat())return;
+    const pattern=formatOf(from);
+    if(dateKind(pattern))value.s={...value.s,n:{pattern}};
+  });
   const listener=book.onCommandExecuted(command=>{
     if(command.id==='sheet.operation.set-worksheet-active'){paint();return;}
     if(editable&&!updating&&command.type===2&&!/formula-calculation|set-formula-calculation-result|set-formula-data|set-formula-dependency/.test(command.id)){
       dirty=true;changed();
     }
   });
-  function read(s){
+  // Dates and times leave the editor as text; a number that text could not give back exactly stays a number.
+  const textOf=(value,kind)=>{
+    if(!kind||typeof value!=='number')return String(value??'');
+    const text=serialText(value,kind),back=textSerial(text);
+    return back!==null&&Math.abs(back-value)<1e-9?text:String(value);
+  };
+  const shown=(value,kind)=>kind&&typeof value==='number'?serialText(value,kind):String(value??'');
+  // Calculated values of a block of cells as text.
+  const valuesOf=block=>{
+    const formats=block.getNumberFormats();
+    return block.getValues().map((line,r)=>line.map((value,c)=>shown(value,dateKind(formats[r]?.[c]))));
+  };
+  function read(s,styles){
     const format={},cells=[];
     let height=1,width=1;
     for(const [r,line] of Object.entries(s.cellData||{})){
       for(const [c,cell] of Object.entries(line)){
         if(!cell)continue;
-        const value=String(cell.f??cell.v??cell.p?.body?.dataStream?.trimEnd()??'');
+        const value=cell.f?String(cell.f):cell.v!=null?textOf(cell.v,kindOf(cell.s,styles)):cell.p?.body?.dataStream?.trimEnd()??'';
         if(!value&&cell.s==null)continue;
         if(+r>=H||+c>=W||value.length>4000)throw new Error('Keep data within A1:AZ1000 and 4,000 characters per cell.');
         if(cell.s!=null)(format[r]??={})[c]=cell.s;
@@ -204,7 +239,7 @@ function mount(content,editable,changed,select){
     const data=book.save(),order=data.sheetOrder;
     if(order.length>20)throw new Error('A spreadsheet can have up to 20 sheets.');
     const tabs=order.map((id,i)=>{
-      const s=data.sheets[id],{format,cells,height,width}=read(s);
+      const s=data.sheets[id],{format,cells,height,width}=read(s,data.styles);
       // Keep the first sheet at least as large as it was, so a cleared cell is saved as empty.
       const h=i===0?Math.max(height,rows.length):Math.max(height,10),w=i===0?Math.max(width,rows[0].length):Math.max(width,6);
       const values=Array.from({length:h},()=>Array(w).fill(''));
@@ -244,7 +279,7 @@ function mount(content,editable,changed,select){
         book.getSheets().forEach((tab,s)=>{
           const rows=tab.getLastRow()+1,cols=tab.getLastColumn()+1;
           if(rows<1||cols<1)return;
-          tab.getRange(0,0,rows,cols).getValues().forEach((line,r)=>line.forEach((value,c)=>{
+          valuesOf(tab.getRange(0,0,rows,cols)).forEach((line,r)=>line.forEach((value,c)=>{
             if(matches.length<5000&&fold(value).includes(needle))matches.push({s,r,c});
           }));
         });
@@ -264,10 +299,11 @@ function mount(content,editable,changed,select){
       const swap=(m,text)=>{
         const cell=tabOf(m).getRange(m.r,m.c);
         if(cell.getFormula())return false;
-        const value=String(cell.getValue()??''),needle=fold(query);
+        const kind=dateKind(cell.getNumberFormat()),value=shown(cell.getValue(),kind),needle=fold(query);
         let out='',from=0;
         for(let i=fold(value).indexOf(needle);i>=0;i=fold(value).indexOf(needle,i+needle.length)){out+=value.slice(from,i)+text;from=i+needle.length;}
-        cell.setValue(out+value.slice(from));
+        out+=value.slice(from);
+        cell.setValue(kind?textSerial(out)??out:out);
         return true;
       };
       return {
@@ -290,12 +326,12 @@ function mount(content,editable,changed,select){
     flush:()=>dirty?snapshot():null,
     finish:async()=>{if(book.isCellEditing())await book.endEditingAsync(true);},
     // The first sheet's calculated values, for CSV and Excel copies.
-    values:(h,w)=>book.getSheets()[0].getRange(0,0,h,w).getValues().map(line=>line.map(v=>String(v??''))),
+    values:(h,w)=>valuesOf(book.getSheets()[0].getRange(0,0,h,w)),
     // Every sheet's calculated values.
     allValues:()=>book.getSheets().map((tab,i)=>{
       const source=i===0?rows:(content.sheets?.[i-1]?.rows??[['']]);
       const h=Math.max(1,source.length),w=Math.max(1,source[0]?.length??1);
-      return {name:tab.getSheetName(),values:tab.getRange(0,0,h,w).getValues().map(line=>line.map(v=>String(v??'')))};
+      return {name:tab.getSheetName(),values:valuesOf(tab.getRange(0,0,h,w))};
     }),
     editing:()=>book.isCellEditing(),
     // The range a chart would use: the selected cells, or the sheet's filled block when one cell is selected.
@@ -312,20 +348,20 @@ function mount(content,editable,changed,select){
     // Calculated values of a saved range, or null when that sheet is gone.
     read({sheet,r1,c1,r2,c2}){
       const tab=book.getSheets()[sheet];
-      return tab?tab.getRange(r1,c1,r2-r1+1,c2-c1+1).getValues().map(line=>line.map(v=>String(v??''))):null;
+      return tab?valuesOf(tab.getRange(r1,c1,r2-r1+1,c2-c1+1)):null;
     },
     sheetNames:()=>book.getSheets().map(tab=>tab.getSheetName()),
     update(previous,next){
       if(layout(previous)!==layout(next))return false;
       updating=true;
       try{
-        const pairs=[[previous.rows,next.rows],...(next.sheets??[]).map((tab,i)=>[previous.sheets[i].rows,tab.rows])];
+        const pairs=[[previous.rows,next.rows,next.grid],...(next.sheets??[]).map((tab,i)=>[previous.sheets[i].rows,tab.rows,tab.grid])];
         book.getSheets().forEach((tab,i)=>{
-          const [before,after]=pairs[i]??[[],[]],edits={};
+          const [before,after,format]=pairs[i]??[[],[]],edits={};
           for(let r=0;r<Math.max(before.length,after.length);r++){
             for(let c=0;c<W;c++){
               const v=after[r]?.[c]??'';
-              if((before[r]?.[c]??'')!==v)(edits[r]??={})[c]={v:null,f:null,...input(v)};
+              if((before[r]?.[c]??'')!==v)(edits[r]??={})[c]={v:null,f:null,...input(v,kindOf(format?.format?.[r]?.[c],next.grid?.styles))};
             }
           }
           if(Object.keys(edits).length)tab.getRange(0,0,H,W).setValues(edits);
@@ -334,7 +370,7 @@ function mount(content,editable,changed,select){
       }finally{updating=false;}
     },
     highlight(peers,leader){peersNow=peers;leaderNow=leader;paint();},
-    destroy(){gestures?.();created.dispose();selection.dispose();listener.dispose();univer.dispose();}
+    destroy(){gestures?.();created.dispose();minutes.dispose();selection.dispose();listener.dispose();univer.dispose();}
   };
 }
 window.frameElement?.startBook?.(mount);

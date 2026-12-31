@@ -1,6 +1,7 @@
 import {newTabId,tabLine} from './document-tabs.js';
 // Reads Word, Excel and PowerPoint files (Office Open XML) and CSV into Library files, and into previews.
 // No dependencies, so the same code runs in the browser and in the tests.
+import {dateKind,serialText} from './sheet-dates.js';
 import {unzipAll} from './unzip.js';
 
 const entities={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"};
@@ -271,21 +272,15 @@ export async function readWord(bytes){
 
 // ---------- Excel ----------
 const columnIndex=letters=>[...letters].reduce((sum,letter)=>sum*26+letter.charCodeAt(0)-64,0)-1;
-const dateFormats=new Set([14,15,16,17,18,19,20,21,22,45,46,47]);
-function excelDate(serial,time){
-  const ms=Math.round((serial-25569)*86400000),date=new Date(ms);
-  if(!Number.isFinite(ms))return String(serial);
-  const day=date.toISOString().slice(0,10);
-  return time?day+' '+date.toISOString().slice(11,16):day;
-}
 // Excel's legacy palette, for colors given by index. 64 and up mean the automatic color.
 const palette=('000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF '.repeat(2)+'800000 008000 000080 808000 800080 008080 C0C0C0 808080 '+
   '9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 '+
   '99CCFF FF99CC CC99FF FFCC99 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333').split(' ');
-// Built-in number formats that have no code in the file. Dates are listed in dateFormats.
+// Built-in number formats that have no code in the file.
 const builtinFormats={1:'0',2:'0.00',3:'#,##0',4:'#,##0.00',5:'"$"#,##0_);("$"#,##0)',6:'"$"#,##0_);[Red]("$"#,##0)',7:'"$"#,##0.00_);("$"#,##0.00)',
   8:'"$"#,##0.00_);[Red]("$"#,##0.00)',9:'0%',10:'0.00%',11:'0.00E+00',12:'# ?/?',13:'# ??/??',37:'#,##0 ;(#,##0)',38:'#,##0 ;[Red](#,##0)',
-  39:'#,##0.00;(#,##0.00)',40:'#,##0.00;[Red](#,##0.00)',48:'##0.0E+0'};
+  39:'#,##0.00;(#,##0.00)',40:'#,##0.00;[Red](#,##0.00)',48:'##0.0E+0',
+  14:'m/d/yyyy',15:'d-mmm-yy',16:'d-mmm',17:'mmm-yy',18:'h:mm AM/PM',19:'h:mm:ss AM/PM',20:'h:mm',21:'h:mm:ss',22:'m/d/yyyy h:mm',45:'mm:ss',46:'[h]:mm:ss',47:'mm:ss'};
 const borderStyles={thin:1,hair:2,dotted:3,dashed:4,dashDot:5,dashDotDot:6,double:7,medium:8,mediumDashed:9,mediumDashDot:10,mediumDashDotDot:11,slantDashDot:12,thick:13};
 const across={left:1,center:2,centerContinuous:2,right:3,justify:4,fill:1,distributed:6};
 // Bottom is the default, so it is left out.
@@ -342,9 +337,7 @@ function workbookStyles(zip,book){
   const base=fonts[0]??{};
   return all(find('cellXfs'),'xf').map((xf,i)=>{
     const id=Number(xf.attrs.numFmtId??0),code=custom.get(id)??builtinFormats[id]??'';
-    const plain=code.replace(/"[^"]*"|\[[^\]]*\]|\\./g,'');
-    const date=dateFormats.has(id)||/[dy]/i.test(plain)||/m{1,2}[/-]/i.test(plain);
-    const time=[18,19,20,21,22,45,46,47].includes(id)||/h/i.test(plain);
+    const date=dateKind(code);
     const style={},font=fonts[Number(xf.attrs.fontId??0)]??{},align=child(xf,'alignment')?.attrs??{};
     if(font.name&&font.name!==base.name)style.ff=font.name;
     if(font.size&&font.size!==base.size)style.fs=font.size;
@@ -362,10 +355,8 @@ function workbookStyles(zip,book){
     if(['1','true'].includes(align.wrapText))style.tb=3;
     const turn=Number(align.textRotation);
     if(turn===255)style.tr={a:0,v:1};else if(turn>0&&turn<=180)style.tr={a:turn>90?90-turn:turn};
-    // Dates arrive as text, but formulas that make dates show them with this pattern.
-    if(date)style.n={pattern:custom.get(id)||(time?'yyyy-mm-dd hh:mm':'yyyy-mm-dd')};
-    else if(code&&!/^(general|@)$/i.test(code))style.n={pattern:code};
-    return {id:Object.keys(style).length?'x'+i:null,style,date,time,visible:Boolean(style.bg||style.bd)};
+    if(code&&!/^(general|@)$/i.test(code))style.n={pattern:code};
+    return {id:Object.keys(style).length?'x'+i:null,style,date,visible:Boolean(style.bg||style.bd)};
   });
 }
 const columnName=index=>{let name='';for(let n=index+1;n>0;n=Math.floor((n-1)/26))name=String.fromCharCode(65+(n-1)%26)+name;return name;};
@@ -426,7 +417,7 @@ export async function readWorkbook(bytes){
         else if(type==='inlineStr')out=[...walk(child(cell,'is'))].filter(n=>n.name==='t').map(textOf).join('');
         else if(type==='b')out=value==='1'?'TRUE':'FALSE';
         else if(type==='str'||type==='e')out=value;
-        else if(value!==''&&xf?.date)out=excelDate(Number(value),xf.time);
+        else if(value!==''&&xf?.date)out=serialText(Number(value),xf.date);
         // Numbers are written as Google writes them (1.0); keep them as the editor reads numbers (1).
         else out=value!==''&&Number.isFinite(Number(value))?String(Number(value)):value;
         if(out!==''){cells[c]=out;reach(r,c);}

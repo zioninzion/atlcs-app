@@ -1,6 +1,7 @@
 import {download} from './staff-ui.js';
 import {esc} from '../ui.js';
 import {calculate} from '../library-sheet.js';
+import {dateKind,textSerial} from '../sheet-dates.js';
 
 const colors={paper:['FFFFFF','162238'],forest:['164737','FFFFFF'],blue:['153251','FFFFFF']};
 const image=/^!\[([^\]]*)\]\(acs:([a-f0-9-]{36})\)$/;
@@ -157,7 +158,7 @@ export async function workbookFile(content,calculated){
   const {default:write}=await import('../vendor/office/book.js');
   // A schedule has no rows of its own: its calculated rows are the sheet.
   if(!content.rows)content={rows:calculated};
-  const tabs=[{name:content.sheet||'Sheet 1',rows:content.rows},...(content.sheets??[]).map(tab=>({name:tab.name,rows:tab.rows}))];
+  const tabs=[{name:content.sheet||'Sheet 1',rows:content.rows,format:content.grid?.format},...(content.sheets??[]).map(tab=>({name:tab.name,rows:tab.rows,format:tab.grid?.format}))];
   const values=Array.isArray(calculated)&&calculated[0]?.values?calculated.map(tab=>tab.values):[calculated??null];
   const used=new Set();
   const sheets=tabs.map((tab,i)=>{
@@ -167,10 +168,15 @@ export async function workbookFile(content,calculated){
     while(used.has(label.toLowerCase()))label=label.slice(0,28)+' '+(i+1);
     used.add(label.toLowerCase());
     return {sheet:label,data:tab.rows.map((row,r)=>row.map((raw,c)=>{
-      if(raw.startsWith('=')&&raw.length>1)return {type:'Formula',value:raw.slice(1)};
+      // Dates and times go out as Excel's own, with their format, so formulas on them still work.
+      const style=tab.format?.[r]?.[c],pattern=(typeof style==='string'?content.grid?.styles?.[style]:style)?.n?.pattern;
+      const format=dateKind(pattern)?{format:pattern}:{};
+      if(raw.startsWith('=')&&raw.length>1)return {type:'Formula',value:raw.slice(1),...format};
+      const serial=format.format?textSerial(raw):null;
+      if(serial!==null)return {type:Number,value:serial,...format};
       const value=String(shown[r]?.[c]??raw);
       const numeric=/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)&&String(Number(value))===value;
-      return {type:numeric?Number:String,value:numeric?Number(value):value};
+      return {type:numeric?Number:String,value:numeric?Number(value):value,...(numeric?format:{})};
     }))};
   });
   const blob=await write(sheets).toBlob();
