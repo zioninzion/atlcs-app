@@ -157,6 +157,8 @@ body[data-page=glimmers] #media-stage{display:none!important}
 .glimmer-immersive .glimmer-visual :is(video,img){width:100%;height:100%;max-height:none;object-fit:contain;display:block;border-radius:0;touch-action:none}
 .glimmer-immersive .story-head{position:relative;grid-row:1;z-index:3;padding:calc(8px + var(--acs-top-safe)) 10px 12px;margin:0;background:linear-gradient(to bottom,#000 0 var(--acs-top-safe),#000b var(--acs-top-safe),transparent 100%);gap:5px}
 html[data-apple-standalone] .glimmer-immersive .story-head{background:#000}
+/* That header is opaque, so fit the media in the slide's last grid row, below it. */
+html[data-apple-standalone] .glimmer-slide>.glimmer-visual{grid-area:3/1/4/2}
 .glimmer-immersive .story-progress{position:relative;grid-row:2;margin:0;z-index:5;height:4px;padding-inline:4px;gap:3px;pointer-events:none}
 .glimmer-immersive .glimmer-rail{position:absolute;right:10px;bottom:calc(110px + var(--acs-nav-bottom-safe));display:grid;gap:12px;z-index:4}
 .glimmer-immersive .story-circle{background:#171717;color:#fff;min-width:44px;min-height:44px}

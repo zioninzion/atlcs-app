@@ -251,6 +251,11 @@ if base:
                     head=page.locator('.glimmer-immersive .story-head')
                     assert head.evaluate("el=>getComputedStyle(el).backgroundColor")=='rgb(0, 0, 0)'
                     assert head.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+                    # The opaque header must not hide the top of the photo.
+                    bar=page.locator('.story-progress').bounding_box()
+                    visual=page.locator('.glimmer-slide .glimmer-visual img').bounding_box()
+                    assert abs(visual['y']-(bar['y']+bar['height']))<2,(engine,width,visual,bar)
+                    assert abs(visual['y']+visual['height']-height)<2,(engine,width,visual)
                     assert page.locator('.story-progress').bounding_box()['y']+4<=height+1
                 close.click()
                 expect(page.locator('.glimmer-feed')).to_be_visible()
