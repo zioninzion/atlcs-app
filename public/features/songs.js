@@ -1005,6 +1005,7 @@ function showSong(view,id,searchPhrase) {
             lyrics.style.fontSize=cached[0];
             lyrics.style.setProperty('--song-presentation-size',cached[0]);
             lyrics.style.columnCount=cached[1];
+            lyrics.style.setProperty('--song-stanza-extra',cached[3]);
             const aligned=alignChords();
             stage.scrollTop=0;
             if(cached[2]||(aligned&&stage.scrollHeight<=height+1&&stage.scrollWidth<=width+1)){
@@ -1021,6 +1022,7 @@ function showSong(view,id,searchPhrase) {
           const maxColumns=Math.max(1,Math.min(4,sectional?1:splitStanza?2:lyrics.children.length,Math.floor(width/160)));
           let best=0,bestColumns=1;
           const set=(size,columns)=>{
+            lyrics.style.setProperty('--song-stanza-extra','0px');
             lyrics.style.fontSize=size+'px';
             lyrics.style.setProperty('--song-presentation-size',size+'px');
             lyrics.style.columnCount=sectional?'auto':columns;
@@ -1031,7 +1033,8 @@ function showSong(view,id,searchPhrase) {
               if(!alignGuitaleleChords(visibleChords))return false;
             }
             const bounds=lyrics.getBoundingClientRect();
-            if(bounds.height>height+1||stage.scrollHeight>height+1)return false;
+            const limit=height+(sectional?1:0);
+            if(bounds.height>limit||stage.scrollHeight>limit)return false;
             if(guitalele)return stage.scrollWidth<=width+1;
             if(sectional){
               // Absolute chord labels can protrude at some font sizes but not at
@@ -1052,7 +1055,7 @@ function showSong(view,id,searchPhrase) {
             set(low,columns);
             if(!fits())continue;
             found=low;
-            for(let i=0;i<(sectional?12:9)&&high-low>.25;i++){
+            for(let i=0;i<(sectional?14:12)&&high-low>.04;i++){
               const mid=(low+high)/2;
               set(mid,columns);
               if(fits()){found=mid;low=mid;}else high=mid;
@@ -1060,19 +1063,30 @@ function showSong(view,id,searchPhrase) {
             if(found>best+.1){best=found;bestColumns=columns;}
           }
           // Keep exceptionally long songs scrollable instead of microscopic.
-          let size=best?Math.max(10,best-.2):16;
+          let size=best||16;
           set(size,best?bestColumns:1);
           // A column balance can change at a wrapping boundary. Verify the
           // actual final layout rather than trusting the last search probe.
           if(best){
             while(size>10&&!fits()){
-              size=Math.max(10,size*.97);
+              size=Math.max(10,size*.99);
               set(size,bestColumns);
             }
             if(!fits()){best=0;set(16,1);}
           }
+          // When wrapping rather than height limits the font, share the space
+          // left at the bottom between the stanzas, at most doubling each gap.
+          let extra='0px';
+          if(best&&!sectional&&bestColumns===1&&lyrics.children.length>1){
+            const spare=(height-1-lyrics.getBoundingClientRect().height)/(lyrics.children.length-1);
+            if(spare>.1){
+              extra=Math.floor(Math.min(spare,size*.65)*10)/10+'px';
+              lyrics.style.setProperty('--song-stanza-extra',extra);
+              if(!fits()){extra='0px';lyrics.style.setProperty('--song-stanza-extra',extra);}
+            }
+          }
           if(fitted.size>=64)fitted.clear();
-          fitted.set(key,[lyrics.style.fontSize,lyrics.style.columnCount,!best]);
+          fitted.set(key,[lyrics.style.fontSize,lyrics.style.columnCount,!best,extra]);
           resetChordAlignment();
           alignChords();
           stage.scrollTop=0;

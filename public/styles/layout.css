@@ -900,7 +900,10 @@ html:has(.song-fullscreen[open]){overflow:hidden;overscroll-behavior:none}
 }
 .song-fullscreen-stage{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .song-fullscreen .song-lyrics{-webkit-text-size-adjust:none;text-size-adjust:none;column-gap:1.25em;column-fill:balance;line-height:1.4;padding-block:.35em}
-.song-fullscreen .song-stanza{break-inside:avoid;margin:0 0 .65em}
+.song-fullscreen .song-stanza{break-inside:avoid;margin:0 0 calc(.65em + var(--song-stanza-extra,0px))}
+/* The last stanza's margin would only hold the whole song at a smaller size. */
+.song-fullscreen:not(.song-sectional) .song-lyrics{padding-bottom:.1em}
+.song-fullscreen .song-stanza:last-child{margin-bottom:0}
 .song-fullscreen:not(.song-sectional) .song-lyrics[data-instrument=guitalele] .song-stanza:only-child:not(.song-stanza-numbered,.song-stanza-chorus){break-inside:auto}
 .song-fullscreen:not(.song-sectional) .song-lyrics[data-instrument=guitalele] .song-stanza:only-child>.song-line{break-inside:avoid}
 .song-fullscreen .song-stanza-numbered{grid-template-columns:1.65em minmax(0,1fr)}
